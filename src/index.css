@@ -1,0 +1,183 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Playfair Display", Georgia, serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --color-night: #141b3c;
+  --color-night-deep: #0e142e;
+  --color-night-soft: #1d2754;
+  --color-paper: #fdf6e3;
+  --color-paper-warm: #faefd2;
+  --color-paper-honey: #f8e8be;
+  --color-paper-blush: #fbeee6;
+  --color-ink: #1e2442;
+  --color-ink-soft: #4c5372;
+  --color-gold: #ffc857;
+  --color-gold-deep: #d69824;
+  --color-gold-light: #ffe09a;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #141b3c;
+    color: #fdf6e3;
+    font-family: var(--font-sans);
+    min-height: 100%;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-serif);
+    text-wrap: balance;
+  }
+}
+
+/* Soft starry night sky canvas with warm subtle candlelit center glow */
+.night-sky-bg {
+  background-color: #141b3c;
+  background-image:
+    radial-gradient(circle at 50% 34%, rgba(255, 200, 87, 0.11) 0%, rgba(255, 200, 87, 0.03) 32%, transparent 64%),
+    radial-gradient(circle at 18% 14%, rgba(126, 152, 232, 0.08) 0%, transparent 45%),
+    radial-gradient(circle at 82% 84%, rgba(255, 200, 87, 0.06) 0%, transparent 42%);
+}
+
+/* Tactile handmade cream paper texture */
+.paper-surface {
+  background-color: #fdf6e3;
+  background-image:
+    radial-gradient(rgba(30, 36, 66, 0.035) 1px, transparent 0),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(235, 217, 175, 0.18) 100%);
+  background-size: 18px 18px, 100% 100%;
+  box-shadow:
+    0 14px 32px -10px rgba(5, 9, 26, 0.55),
+    0 3px 0 0 #e6d7b3,
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Ruled notebook lines for the writing sheet & revealed notes */
+.lined-paper {
+  background-color: #fdf6e3;
+  background-image:
+    linear-gradient(90deg, transparent 34px, rgba(217, 119, 106, 0.28) 34px, rgba(217, 119, 106, 0.28) 35.5px, transparent 35.5px),
+    repeating-linear-gradient(
+      180deg,
+      transparent 0px,
+      transparent 31px,
+      rgba(76, 98, 156, 0.16) 31px,
+      rgba(76, 98, 156, 0.16) 32px
+    );
+  background-position: 0 0, 0 18px;
+  box-shadow:
+    0 18px 38px -12px rgba(5, 9, 26, 0.62),
+    0 4px 0 0 #e5d5b0,
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+/* Tactile storybook-cartoon warm gold button */
+.btn-gold {
+  background: linear-gradient(180deg, #ffd475 0%, #ffc857 100%);
+  color: #141b3c;
+  border: 2px solid #141b3c;
+  box-shadow:
+    0 4px 0 0 #c98a18,
+    0 10px 24px -6px rgba(255, 200, 87, 0.35);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 140ms ease;
+}
+
+.btn-gold:hover:not(:disabled) {
+  filter: brightness(1.04);
+  transform: translateY(-1.5px);
+  box-shadow:
+    0 5.5px 0 0 #c98a18,
+    0 14px 28px -6px rgba(255, 200, 87, 0.44);
+}
+
+.btn-gold:active:not(:disabled) {
+  transform: translateY(2.5px);
+  box-shadow:
+    0 1.5px 0 0 #c98a18,
+    0 4px 12px -4px rgba(255, 200, 87, 0.28);
+}
+
+.btn-gold:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: 0 2px 0 0 rgba(201, 138, 24, 0.5);
+}
+
+/* Tactile paper secondary button */
+.btn-paper {
+  background: #fdf6e3;
+  color: #141b3c;
+  border: 2px solid #2b3563;
+  box-shadow: 0 3px 0 0 #cbb98f;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+}
+
+.btn-paper:hover:not(:disabled) {
+  background: #fffaf0;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 0 0 #cbb98f;
+}
+
+.btn-paper:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 0 #cbb98f;
+}
+
+/* 3D perspective helpers for paper folding & reveal flip */
+.perspective-1200 {
+  perspective: 1200px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+/* Gentle starlight twinkle */
+@keyframes twinkle {
+  0%, 100% {
+    opacity: 0.22;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(1.1);
+  }
+}
+
+.animate-twinkle {
+  animation: twinkle 4.2s ease-in-out infinite;
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 5.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-twinkle,
+  .animate-float-slow {
+    animation: none;
+  }
+}
