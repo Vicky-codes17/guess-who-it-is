@@ -1,4 +1,3 @@
-
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: Guess Who It Is Serverless Backend
@@ -10,6 +9,18 @@ Globals:
       LogFormat: JSON
 
 Resources:
+  JarApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: Prod
+      Auth:
+        Authorizers:
+          CognitoAuthorizer:
+            UserPoolArn: !GetAtt GuessWhoItIsUserPool.Arn
+            Identity:
+              Header: Authorization
+        DefaultAuthorizer: CognitoAuthorizer
+
   JarApiFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -22,30 +33,91 @@ Resources:
       Environment:
         Variables:
           JARS_TABLE: Jars
+          JOIN_CODES_TABLE: JoinCodes
+          MEMBERS_TABLE: Members
           DYNAMODB_ENDPOINT: ''
+          LOCAL_AUTH_BYPASS: 'false'
 
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref JarsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JoinCodesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MembersTable
 
       Events:
         Health:
           Type: Api
           Properties:
+            RestApiId: !Ref JarApi
             Path: /health
             Method: get
+            Auth:
+              Authorizer: NONE
 
         CreateJar:
           Type: Api
           Properties:
+            RestApiId: !Ref JarApi
             Path: /jars
             Method: post
 
         GetJar:
           Type: Api
           Properties:
+            RestApiId: !Ref JarApi
             Path: /jars/{jarId}
             Method: get
+
+        ListUserJars:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /users/{userId}/jars
+            Method: get
+
+        UpdateJar:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /jars/{jarId}
+            Method: put
+
+        DeleteJar:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /jars/{jarId}
+            Method: delete
+
+        RequestToJoin:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /jars/{jarId}/join
+            Method: post
+
+        ListMembers:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /jars/{jarId}/members
+            Method: get
+
+        ListJoinRequests:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /jars/{jarId}/requests
+            Method: get
+
+        ReviewMember:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /jars/{jarId}/members/{userId}
+            Method: put
 
   JarsTable:
     Type: AWS::DynamoDB::Table
@@ -55,19 +127,104 @@ Resources:
       AttributeDefinitions:
         - AttributeName: jarId
           AttributeType: S
+        - AttributeName: hostUid
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
       KeySchema:
         - AttributeName: jarId
           KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: HostUidIndex
+          KeySchema:
+            - AttributeName: hostUid
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  JoinCodesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: JoinCodes
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: joinCode
+          AttributeType: S
+      KeySchema:
+        - AttributeName: joinCode
+          KeyType: HASH
+
+  MembersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Members
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: jarId
+          AttributeType: S
+        - AttributeName: userId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: jarId
+          KeyType: HASH
+        - AttributeName: userId
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: ByUserIdIndex
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: jarId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  GuessWhoItIsUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: GuessWhoItIsUsers
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          RequireUppercase: true
+
+  GuessWhoItIsUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: GuessWhoItIsWeb
+      UserPoolId: !Ref GuessWhoItIsUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
 
 Outputs:
   JarApiUrl:
-    Description: API Gateway health endpoint URL
-    Value: !Sub 'https://${ServerlessRestApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/Prod/health'
+    Description: API Gateway base URL
+    Value: !Sub 'https://${JarApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/Prod'
 
   JarApiFunctionArn:
-    Description: API Lambda function ARN
+    Description: Jar API Lambda function ARN
     Value: !GetAtt JarApiFunction.Arn
 
   JarsTableName:
     Description: DynamoDB Jars table name
     Value: !Ref JarsTable
+
+  CognitoUserPoolId:
+    Description: Cognito user pool ID
+    Value: !Ref GuessWhoItIsUserPool
+
+  CognitoUserPoolClientId:
+    Description: Cognito public app client ID
+    Value: !Ref GuessWhoItIsUserPoolClient
