@@ -28,7 +28,7 @@ Resources:
     Properties:
       StageName: Prod
       Cors:
-        AllowOrigin: !Sub "'${WebOrigin}'"
+        AllowOrigin: "'*'"
         AllowHeaders: "'Authorization,Content-Type'"
         AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
       Auth:
