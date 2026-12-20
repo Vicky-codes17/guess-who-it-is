@@ -44,3 +44,11 @@ class TestApiGateway:
             "status": "ok",
             "service": "guess-who-it-is-api",
         }
+
+    def test_protected_route_rejects_missing_token(self, api_gateway_url):
+        response = requests.get(
+            f"{api_gateway_url.rstrip('/')}/jars/not-a-real-jar",
+            timeout=10,
+        )
+
+        assert response.status_code in {401, 403}

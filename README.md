@@ -23,6 +23,22 @@ short-lived URLs after the API checks membership and note visibility. To change
 the frontend hostname, redeploy with that origin as `WebOrigin` so API and S3
 CORS stay aligned.
 
+## Host the frontend
+
+For AWS Amplify Hosting, connect the GitHub repository and use its root
+directory (the `guess-who-it-is` project). Use `npm ci` as the install command,
+`npm run build` as the build command, and `dist` as the artifact directory.
+Set the same four `VITE_...` variables from `.env.local` in Amplify's build
+environment variables. These are public app configuration values, not AWS
+credentials.
+
+After Amplify assigns the final site URL, redeploy the SAM stack with
+`WebOrigin` set to that exact origin (scheme and hostname, no path), then update
+`VITE_API_BASE_URL` in Amplify with the stack's `JarApiUrl` output. Rebuild the
+frontend and verify sign-up, join/approval, note/photo flows, and opening/
+guessing from the hosted URL. For a custom domain, use that domain as
+`WebOrigin`.
+
 ## Verify changes
 
 - Frontend type-check/build: `npm run lint` and `npm run build`
@@ -31,3 +47,5 @@ CORS stay aligned.
 
 SAM Local can exercise the API/DynamoDB development flow. Cognito sign-in and
 private S3 photo uploads require the deployed AWS stack for end-to-end testing.
+Review the CloudFormation change set before confirming deployment; the S3
+bucket is retained when the stack is deleted.

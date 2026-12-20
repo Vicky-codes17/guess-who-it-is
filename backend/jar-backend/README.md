@@ -86,7 +86,9 @@ request body or URL.
 | `PUT` | `/jars/{jarId}` | Update title and/or unlock date (owner only) |
 | `DELETE` | `/jars/{jarId}` | Delete jar, join code, and memberships (owner only) |
 | `POST` | `/jars/{jarId}/join` | Request membership with the jar's join code |
+| `POST` | `/join` | Find a jar by join code and request membership |
 | `GET` | `/jars/{jarId}/members` | List approved members |
+| `GET` | `/jars/{jarId}/membership` | Get the caller's own membership request |
 | `GET` | `/jars/{jarId}/requests` | List pending requests (owner only) |
 | `PUT` | `/jars/{jarId}/members/{userId}` | Approve or reject a pending request (owner only) |
 | `POST` | `/jars/{jarId}/notes` | Create a note |
@@ -96,6 +98,9 @@ request body or URL.
 | `POST` | `/jars/{jarId}/open` | Open the jar (owner only, after unlock date) |
 | `POST` | `/notes/{noteId}/guess` | Submit one guess for a visible note |
 | `GET` | `/jars/{jarId}/results` | Get current scores and caller-visible results |
+| `POST` | `/notes/{noteId}/photo-upload` | Get a short-lived private S3 upload form |
+| `POST` | `/notes/{noteId}/photo` | Verify and attach an uploaded photo |
+| `GET` | `/notes/{noteId}/photo-url` | Get a short-lived URL for an authorized photo |
 
 Join requests are unique per jar and user while pending or approved. A rejected
 user may submit a new request. Only approved members and the owner can view jar
@@ -133,9 +138,11 @@ scoreboard plus note details visible to the caller.
 
 The SAM template provisions a Cognito user pool and public app client, and
 configures API Gateway to validate Cognito tokens on protected routes. The
-deployment outputs include the pool ID, app client ID, and API base URL. Send a
-valid Cognito ID token as `Authorization: Bearer <token>` when calling the
-protected API routes.
+deployment outputs include the pool ID, app client ID, API base URL, and
+private photo bucket name. Send the Cognito ID token directly in the
+`Authorization` header when calling protected routes (the frontend API client
+does this automatically). Photo access is checked by the API before it returns
+short-lived S3 upload/download URLs.
 
 Deployment requires AWS credentials and creates resources that may incur
 charges. Review the CloudFormation change set before confirming:
@@ -147,3 +154,18 @@ sam deploy --guided
 Do not set the local DynamoDB endpoint or `LOCAL_AUTH_BYPASS` in an AWS
 deployment. The local environment file is for DynamoDB Local and SAM Local
 only.
+
+## Phase 9 test checklist
+
+Run the local automated suite with `python3 -m pytest tests/ -v`. Unit tests
+cover jar CRUD, membership, verified user identity, note visibility and
+ownership, unlock-date enforcement, one-guess scoring, photo access, and
+unauthenticated requests. The deployed API integration tests are skipped
+unless `AWS_SAM_STACK_NAME` is set; they check the health route and rejection
+of a request without a token.
+
+For the full multi-user demo, deploy the stack and use two separate browser
+profiles/accounts. Join with the invite code, approve from the owner account,
+then verify note visibility, photo upload, opening date, guesses, and results.
+Use a future `unlockDate` to check early opening is rejected; use an empty date
+for an immediate-open demo.

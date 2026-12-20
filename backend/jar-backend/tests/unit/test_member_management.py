@@ -85,6 +85,22 @@ def test_join_request_can_resolve_a_join_code_without_a_jar_id(
     assert member["greeting"] == "Brought cocoa!"
 
 
+def test_member_can_check_only_their_own_request_status(app, tables, auth_event):
+    seed_jar(tables)
+    request_join(app, auth_event)
+
+    own_status = app.lambda_handler(
+        auth_event("friend", "GET", "/jars/jar-123/membership"), None
+    )
+    another_users_status = app.lambda_handler(
+        auth_event("stranger", "GET", "/jars/jar-123/membership"), None
+    )
+
+    assert own_status["statusCode"] == 200
+    assert json.loads(own_status["body"])["membership"]["status"] == "pending"
+    assert another_users_status["statusCode"] == 404
+
+
 def test_owner_can_review_request_and_member_can_list_after_approval(
     app, tables, auth_event
 ):
