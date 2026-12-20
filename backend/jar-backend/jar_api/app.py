@@ -25,16 +25,23 @@ MAX_NOTE_LENGTH = 2000
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
 MAX_PHOTO_CAPTION_LENGTH = 80
 PHOTO_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
-LOCAL_AUTH_BYPASS = (
-    os.environ.get("LOCAL_AUTH_BYPASS", "false").lower() == "true"
-    and DYNAMODB_ENDPOINT is not None
-)
 REGION = os.environ.get("AWS_REGION") or os.environ.get(
     "AWS_DEFAULT_REGION", "ap-south-1"
 )
 
 logger = logging.getLogger(__name__)
 type_serializer = TypeSerializer()
+
+
+def _local_test_mode_enabled(environ):
+    return (
+        environ.get("LOCAL_TEST_MODE", "false").lower() == "true"
+        and bool(environ.get("DYNAMODB_ENDPOINT"))
+        and environ.get("AWS_SAM_LOCAL", "").lower() == "true"
+    )
+
+
+LOCAL_TEST_MODE = _local_test_mode_enabled(os.environ)
 
 resource_options = {
     "region_name": REGION,
@@ -109,13 +116,14 @@ def _user_id(event):
     if isinstance(user_id, str) and user_id:
         return user_id
 
-    if LOCAL_AUTH_BYPASS:
+    if LOCAL_TEST_MODE:
         headers = event.get("headers") or {}
         local_user_id = headers.get("x-local-user-id") or headers.get(
             "X-Local-User-Id"
         )
         if isinstance(local_user_id, str) and local_user_id.strip():
             return local_user_id.strip()
+        return "local-test-user"
     return None
 
 

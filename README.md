@@ -9,13 +9,19 @@ Built during Winter Hacks (Bharat Builds Tour) on AWS.
 ## Run the frontend
 
 1. Deploy the SAM stack from `backend/jar-backend` and set `WebOrigin` to the
-   origin where the app runs (for local Vite, `http://localhost:3000`).
+   origin where the app runs (for local Vite, `http://localhost:3000`). The
+   template uses the existing Cognito pool and public app client; override
+   `CognitoUserPoolArn` and `CognitoUserPoolClientId` if deploying elsewhere.
 2. Copy `.env.example` to `.env.local`. Set `VITE_API_BASE_URL` to the stack's
    `JarApiUrl` output and set the Cognito variables from `CognitoRegion`,
    `CognitoUserPoolId`, and `CognitoUserPoolClientId`. The Cognito app client is
    public; do not add a client secret or AWS credentials to the frontend.
 3. Run `npm ci` and `npm run dev`, then sign up with an email address and
    confirm the code sent by Cognito.
+
+The existing Cognito pool and app client must have email OTP enabled
+(`EMAIL_OTP` and `ALLOW_USER_AUTH`); the SAM template does not create or
+configure Cognito resources.
 
 The deployed stack creates a private, encrypted S3 bucket. Photos are sent
 directly to S3 using short-lived, authenticated upload forms; downloads use

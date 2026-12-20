@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { Volume2, VolumeX } from 'lucide-react';
+import { useAuth } from 'react-oidc-context';
 import { useCallback, useEffect, useState } from 'react';
 import { DoorListView } from './components/DoorListView';
 import { FinaleView } from './components/FinaleView';
@@ -21,9 +22,10 @@ import {
 } from './lib/api';
 import {
   confirmAccount,
+  confirmSignInCode,
   getAuthenticatedUser,
   registerAccount,
-  signInAccount,
+  requestSignInCode,
   signOutAccount,
   type AuthUser,
 } from './lib/auth';
@@ -147,6 +149,7 @@ function apiPath(id: string): string {
 }
 
 export default function App() {
+  const oidcAuth = useAuth();
   const [screen, setScreen] = useState<AppScreen>('welcome');
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authBusy, setAuthBusy] = useState(true);
@@ -251,6 +254,8 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (oidcAuth.isLoading) return;
+
     let active = true;
     (async () => {
       try {
@@ -276,15 +281,20 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [oidcAuth.isLoading, oidcAuth.user]);
 
-  const handleSignIn = async (email: string, password: string) => {
+  const handleSignIn = async (email: string): Promise<boolean> => {
     setAuthBusy(true);
     setAuthError(null);
     try {
-      const user = await signInAccount(email, password);
-      setAuthUser(user);
-      await loadMyJars(user);
+      const needsCode = await requestSignInCode(email);
+      if (!needsCode) {
+        const user = await getAuthenticatedUser();
+        if (!user) throw new Error('Cognito did not return an authenticated user.');
+        setAuthUser(user);
+        await loadMyJars(user);
+      }
+      return needsCode;
     } finally {
       setAuthBusy(false);
     }
@@ -292,15 +302,15 @@ export default function App() {
 
   const handleSignUp = async (
     email: string,
-    password: string,
     name: string,
   ): Promise<boolean> => {
     setAuthBusy(true);
     setAuthError(null);
     try {
-      const needsConfirmation = await registerAccount(email, password, name);
+      const needsConfirmation = await registerAccount(email, name);
       if (!needsConfirmation) {
-        const user = await signInAccount(email, password);
+        const user = await getAuthenticatedUser();
+        if (!user) throw new Error('Cognito did not return an authenticated user.');
         setAuthUser(user);
         await loadMyJars(user);
       }
@@ -312,14 +322,24 @@ export default function App() {
 
   const handleConfirmSignUp = async (
     email: string,
-    password: string,
     code: string,
   ) => {
     setAuthBusy(true);
     setAuthError(null);
     try {
-      await confirmAccount(email, code);
-      const user = await signInAccount(email, password);
+      const user = await confirmAccount(email, code);
+      setAuthUser(user);
+      await loadMyJars(user);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleConfirmSignIn = async (code: string) => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const user = await confirmSignInCode(code);
       setAuthUser(user);
       await loadMyJars(user);
     } finally {
@@ -782,6 +802,7 @@ export default function App() {
               onSignIn={handleSignIn}
               onSignUp={handleSignUp}
               onConfirmSignUp={handleConfirmSignUp}
+              onConfirmSignIn={handleConfirmSignIn}
               onSignOut={handleSignOut}
               onStartCloudJar={startJar}
               onOpenExistingJar={openExistingJar}

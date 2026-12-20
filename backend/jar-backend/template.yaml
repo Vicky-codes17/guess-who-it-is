@@ -7,6 +7,14 @@ Parameters:
     Type: String
     Default: http://localhost:3000
     Description: Browser origin allowed to call the API and upload photos
+  CognitoUserPoolArn:
+    Type: String
+    Default: arn:aws:cognito-idp:ap-south-1:851725315960:userpool/ap-south-1_tMCUJv2gi
+    Description: ARN of the existing Cognito user pool used to authorize API requests
+  CognitoUserPoolClientId:
+    Type: String
+    Default: 2jpgu7876ci6v3qmniv23e4ped
+    Description: ID of the existing public Cognito app client
 
 Globals:
   Function:
@@ -26,7 +34,7 @@ Resources:
       Auth:
         Authorizers:
           CognitoAuthorizer:
-            UserPoolArn: !GetAtt GuessWhoItIsUserPool.Arn
+            UserPoolArn: !Ref CognitoUserPoolArn
             Identity:
               Header: Authorization
         DefaultAuthorizer: CognitoAuthorizer
@@ -51,7 +59,7 @@ Resources:
           PHOTOS_BUCKET: !Ref PhotosBucket
           WEB_ORIGIN: !Ref WebOrigin
           DYNAMODB_ENDPOINT: ''
-          LOCAL_AUTH_BYPASS: 'false'
+          LOCAL_TEST_MODE: 'false'
 
       Policies:
         - DynamoDBCrudPolicy:
@@ -352,38 +360,12 @@ Resources:
               - GET
               - HEAD
               - POST
+              - PUT
             AllowedOrigins:
               - !Ref WebOrigin
             ExposedHeaders:
               - ETag
             MaxAge: 300
-
-  GuessWhoItIsUserPool:
-    Type: AWS::Cognito::UserPool
-    Properties:
-      UserPoolName: GuessWhoItIsUsers
-      UsernameAttributes:
-        - email
-      AutoVerifiedAttributes:
-        - email
-      Policies:
-        PasswordPolicy:
-          MinimumLength: 8
-          RequireLowercase: true
-          RequireNumbers: true
-          RequireSymbols: false
-          RequireUppercase: true
-
-  GuessWhoItIsUserPoolClient:
-    Type: AWS::Cognito::UserPoolClient
-    Properties:
-      ClientName: GuessWhoItIsWeb
-      UserPoolId: !Ref GuessWhoItIsUserPool
-      GenerateSecret: false
-      ExplicitAuthFlows:
-        - ALLOW_USER_SRP_AUTH
-        - ALLOW_USER_PASSWORD_AUTH
-        - ALLOW_REFRESH_TOKEN_AUTH
 
 Outputs:
   JarApiUrl:
@@ -400,15 +382,15 @@ Outputs:
 
   CognitoUserPoolId:
     Description: Cognito user pool ID
-    Value: !Ref GuessWhoItIsUserPool
+    Value: !Select [1, !Split ['/', !Ref CognitoUserPoolArn]]
 
   CognitoUserPoolClientId:
     Description: Cognito public app client ID
-    Value: !Ref GuessWhoItIsUserPoolClient
+    Value: !Ref CognitoUserPoolClientId
 
   CognitoRegion:
     Description: AWS region hosting the Cognito user pool
-    Value: !Ref AWS::Region
+    Value: !Select [3, !Split [':', !Ref CognitoUserPoolArn]]
 
   PhotosBucketName:
     Description: Private S3 bucket storing memory photos

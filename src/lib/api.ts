@@ -1,4 +1,4 @@
-import { configureAuth } from './auth';
+import { getIdToken } from './auth';
 
 export interface ApiJar {
   jarId: string;
@@ -59,12 +59,7 @@ export interface PhotoUpload {
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '');
 
 async function idToken(): Promise<string> {
-  await configureAuth();
-  const { fetchAuthSession } = await import('aws-amplify/auth');
-  const session = await fetchAuthSession();
-  const token = session.tokens?.idToken?.toString();
-  if (!token) throw new Error('Sign in before using the memory jar.');
-  return token;
+  return getIdToken();
 }
 
 export async function apiRequest<T>(

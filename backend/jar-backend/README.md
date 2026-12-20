@@ -28,9 +28,12 @@ python -m pip install -r tests/requirements.txt
 python scripts/setup_local_dynamodb.py
 ```
 
-The local API uses an explicit emulator-only identity override. It is enabled
-only when both `LOCAL_AUTH_BYPASS=true` and a DynamoDB endpoint are configured
-in `env.local.example.json`; never enable this for an AWS deployment.
+The local API uses the fixed `local-test-user` identity when
+`LOCAL_TEST_MODE=true` and a DynamoDB endpoint are configured in
+`env.local.example.json`. This mode is disabled when running in AWS Lambda;
+never enable it for an AWS deployment. To simulate multiple users locally,
+send `X-Local-User-Id` with a test-only identity; if omitted, the fixed
+`local-test-user` identity is used.
 
 If SAM cannot find Docker despite it running, set the active Docker endpoint:
 
@@ -46,9 +49,8 @@ sam build --no-use-container
 sam local start-api --port 3001 --env-vars env.local.example.json --disable-authorizer
 ```
 
-The local gateway skips Cognito validation, so requests to protected routes
-must use a test identity header. The Lambda accepts this header only in the
-local DynamoDB configuration:
+The local gateway skips Cognito validation. Local test mode supplies a default
+identity, so a test identity header is optional:
 
 ```bash
 curl --fail http://127.0.0.1:3001/health
@@ -56,7 +58,6 @@ curl --fail http://127.0.0.1:3001/health
 curl --fail-with-body -i \
   -X POST http://127.0.0.1:3001/jars \
   -H 'Content-Type: application/json' \
-  -H 'X-Local-User-Id: local-owner' \
   -d '{"title":"December memories","hostName":"Vicky","unlockDate":"2026-12-31"}'
 ```
 
@@ -137,7 +138,10 @@ scoreboard plus note details visible to the caller.
 ## Cognito and deployment
 
 The SAM template provisions a Cognito user pool and public app client, and
-configures API Gateway to validate Cognito tokens on protected routes. The
+configures API Gateway to validate Cognito tokens on protected routes. The pool
+supports email OTP and password sign-in; email OTP requires the Cognito user
+pool to use the Essentials tier or higher. Deploy the updated template before
+using passwordless email sign-in. The
 deployment outputs include the pool ID, app client ID, API base URL, and
 private photo bucket name. Send the Cognito ID token directly in the
 `Authorization` header when calling protected routes (the frontend API client
@@ -151,7 +155,7 @@ charges. Review the CloudFormation change set before confirming:
 sam deploy --guided
 ```
 
-Do not set the local DynamoDB endpoint or `LOCAL_AUTH_BYPASS` in an AWS
+Do not set the local DynamoDB endpoint or `LOCAL_TEST_MODE` in an AWS
 deployment. The local environment file is for DynamoDB Local and SAM Local
 only.
 
