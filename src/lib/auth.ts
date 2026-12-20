@@ -124,6 +124,35 @@ export async function confirmAccount(email: string, code: string): Promise<AuthU
   return getRequiredAuthenticatedUser();
 }
 
+export async function signInAccount(
+  email: string,
+  password: string,
+): Promise<AuthUser> {
+  const cognitoAuth = await getCognitoAuth();
+  let result = await cognitoAuth.signIn({
+    username: email,
+    password,
+    options: { authFlowType: 'USER_AUTH' },
+  });
+
+  if (
+    result.nextStep.signInStep ===
+    'CONTINUE_SIGN_IN_WITH_FIRST_FACTOR_SELECTION'
+  ) {
+    result = await cognitoAuth.confirmSignIn({
+      challengeResponse: 'PASSWORD',
+    });
+  }
+
+  if (!result.isSignedIn) {
+    throw new Error(
+      `Sign-in needs another step: ${result.nextStep.signInStep}`,
+    );
+  }
+
+  return getRequiredAuthenticatedUser();
+}
+
 export async function requestSignInCode(email: string): Promise<boolean> {
   const cognitoAuth = await getCognitoAuth();
   const result = await cognitoAuth.signIn({
