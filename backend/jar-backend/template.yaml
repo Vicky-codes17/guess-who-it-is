@@ -1,0 +1,73 @@
+
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Guess Who It Is Serverless Backend
+
+Globals:
+  Function:
+    Timeout: 30
+    LoggingConfig:
+      LogFormat: JSON
+
+Resources:
+  JarApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: jar_api/
+      Handler: app.lambda_handler
+      Runtime: python3.12
+      Architectures:
+        - x86_64
+
+      Environment:
+        Variables:
+          JARS_TABLE: Jars
+          DYNAMODB_ENDPOINT: ''
+
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JarsTable
+
+      Events:
+        Health:
+          Type: Api
+          Properties:
+            Path: /health
+            Method: get
+
+        CreateJar:
+          Type: Api
+          Properties:
+            Path: /jars
+            Method: post
+
+        GetJar:
+          Type: Api
+          Properties:
+            Path: /jars/{jarId}
+            Method: get
+
+  JarsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Jars
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: jarId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: jarId
+          KeyType: HASH
+
+Outputs:
+  JarApiUrl:
+    Description: API Gateway health endpoint URL
+    Value: !Sub 'https://${ServerlessRestApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/Prod/health'
+
+  JarApiFunctionArn:
+    Description: API Lambda function ARN
+    Value: !GetAtt JarApiFunction.Arn
+
+  JarsTableName:
+    Description: DynamoDB Jars table name
+    Value: !Ref JarsTable

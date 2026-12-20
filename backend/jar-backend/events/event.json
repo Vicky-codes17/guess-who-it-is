@@ -1,0 +1,11 @@
+{
+  "resource": "/health",
+  "path": "/health",
+  "httpMethod": "GET",
+  "isBase64Encoded": false,
+  "headers": {},
+  "requestContext": {
+    "httpMethod": "GET",
+    "path": "/health"
+  }
+}
