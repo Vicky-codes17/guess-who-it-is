@@ -130,22 +130,23 @@ export async function signInAccount(
   let result = await cognitoAuth.signIn({
     username: email,
     password,
-    options: { authFlowType: 'USER_AUTH' },
+    options: { authFlowType: 'USER_SRP_AUTH' },
   });
 
-  if (
-    result.nextStep.signInStep ===
-    'CONTINUE_SIGN_IN_WITH_FIRST_FACTOR_SELECTION'
-  ) {
-    result = await cognitoAuth.confirmSignIn({
-      challengeResponse: 'PASSWORD',
-    });
-  }
+  while (!result.isSignedIn) {
+    const step = result.nextStep.signInStep;
 
-  if (!result.isSignedIn) {
-    throw new Error(
-      `Sign-in needs another step: ${result.nextStep.signInStep}`,
-    );
+    if (step === 'CONTINUE_SIGN_IN_WITH_FIRST_FACTOR_SELECTION') {
+      result = await cognitoAuth.confirmSignIn({
+        challengeResponse: 'PASSWORD',
+      });
+    } else if (step === 'CONFIRM_SIGN_IN_WITH_PASSWORD') {
+      result = await cognitoAuth.confirmSignIn({
+        challengeResponse: password,
+      });
+    } else {
+      throw new Error(`Unsupported sign-in step: ${step}`);
+    }
   }
 
   return getRequiredAuthenticatedUser();
