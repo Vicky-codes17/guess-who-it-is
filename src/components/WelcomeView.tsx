@@ -23,10 +23,9 @@ interface WelcomeViewProps {
   busy: boolean;
   authBusy: boolean;
   authError: string | null;
-  onSignIn: (email: string) => Promise<boolean>;
-  onSignUp: (email: string, name: string) => Promise<boolean>;
-  onConfirmSignUp: (email: string, code: string) => Promise<void>;
-  onConfirmSignIn: (code: string) => Promise<void>;
+  onSignIn: (email: string, password: string) => Promise<void>;
+  onSignUp: (email: string, name: string, password: string) => Promise<boolean>;
+  onConfirmSignUp: (email: string, code: string, password: string) => Promise<void>;
   onSignOut: () => void;
   onStartCloudJar: (hostName: string) => void;
   onOpenExistingJar: (jar: JarDoc) => void;
@@ -44,7 +43,6 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
   onSignIn,
   onSignUp,
   onConfirmSignUp,
-  onConfirmSignIn,
   onSignOut,
   onStartCloudJar,
   onOpenExistingJar,
@@ -134,7 +132,6 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
           onSignIn={onSignIn}
           onSignUp={onSignUp}
           onConfirmSignUp={onConfirmSignUp}
-          onConfirmSignIn={onConfirmSignIn}
         />
       </motion.section>
     );

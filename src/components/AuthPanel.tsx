@@ -2,14 +2,13 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { KeyRound } from 'lucide-react';
 
-type AuthMode = 'signIn' | 'signUp' | 'confirmSignUp' | 'confirmSignIn';
+type AuthMode = 'signIn' | 'signUp' | 'confirmSignUp';
 
 interface AuthPanelProps {
   busy: boolean;
-  onSignIn: (email: string) => Promise<boolean>;
-  onSignUp: (email: string, name: string) => Promise<boolean>;
-  onConfirmSignUp: (email: string, code: string) => Promise<void>;
-  onConfirmSignIn: (code: string) => Promise<void>;
+  onSignIn: (email: string, password: string) => Promise<void>;
+  onSignUp: (email: string, name: string, password: string) => Promise<boolean>;
+  onConfirmSignUp: (email: string, code: string, password: string) => Promise<void>;
 }
 
 export const AuthPanel: React.FC<AuthPanelProps> = ({
@@ -17,11 +16,11 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
   onSignIn,
   onSignUp,
   onConfirmSignUp,
-  onConfirmSignIn,
 }) => {
   const [mode, setMode] = useState<AuthMode>('signIn');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -30,13 +29,13 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
     setError(null);
     try {
       if (mode === 'signIn') {
-        if (await onSignIn(email.trim())) setMode('confirmSignIn');
+        await onSignIn(email.trim(), password);
       } else if (mode === 'signUp') {
-        if (await onSignUp(email.trim(), name.trim())) setMode('confirmSignUp');
+        if (await onSignUp(email.trim(), name.trim(), password)) {
+          setMode('confirmSignUp');
+        }
       } else if (mode === 'confirmSignUp') {
-        await onConfirmSignUp(email.trim(), code.trim());
-      } else {
-        await onConfirmSignIn(code.trim());
+        await onConfirmSignUp(email.trim(), code.trim(), password);
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Authentication failed.');
@@ -53,7 +52,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
       <div className="flex items-center gap-2 mb-1">
         <KeyRound className="w-4 h-4 text-[#b87b0f]" />
         <h2 className="font-serif text-xl font-bold">
-          {mode === 'confirmSignUp' || mode === 'confirmSignIn'
+          {mode === 'confirmSignUp'
             ? 'Check your email'
             : mode === 'signUp'
               ? 'Create your account'
@@ -63,11 +62,9 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
       <p className="text-xs text-[#4c5372] mb-4">
         {mode === 'confirmSignUp'
           ? `Enter the account confirmation code sent to ${email}.`
-          : mode === 'confirmSignIn'
-            ? `Enter the sign-in code sent to ${email}.`
-            : mode === 'signUp'
-              ? 'Enter your name and email to create your account.'
-              : 'Enter your email and we will send you a sign-in code.'}
+          : mode === 'signUp'
+            ? 'Create your account with your name, email and password.'
+            : 'Sign in with your email and password.'}
       </p>
 
       <div className="space-y-3">
@@ -84,7 +81,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
             />
           </label>
         )}
-        {mode !== 'confirmSignUp' && mode !== 'confirmSignIn' && (
+        {mode !== 'confirmSignUp' && (
           <label className="block text-xs font-medium text-[#4c5372]">
             Email
             <input
@@ -97,7 +94,21 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
             />
           </label>
         )}
-        {(mode === 'confirmSignUp' || mode === 'confirmSignIn') && (
+        {mode !== 'confirmSignUp' && (
+          <label className="block text-xs font-medium text-[#4c5372]">
+            Password
+            <input
+              type="password"
+              autoComplete={mode === 'signUp' ? 'new-password' : 'current-password'}
+              minLength={mode === 'signUp' ? 8 : undefined}
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              className="mt-1 w-full rounded-xl bg-white/85 border-2 border-[#1e2442]/18 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#d69824]"
+            />
+          </label>
+        )}
+        {mode === 'confirmSignUp' && (
           <label className="block text-xs font-medium text-[#4c5372]">
             Email code
             <input
@@ -121,28 +132,26 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
         {busy
           ? 'One moment…'
           : mode === 'confirmSignUp'
-            ? 'Confirm account'
-            : mode === 'confirmSignIn'
-              ? 'Verify and sign in'
+            ? 'Verify email and sign in'
             : mode === 'signUp'
-              ? 'Get sign-up code'
-              : 'Get sign-in code'}
+              ? 'Create account'
+              : 'Sign in'}
       </button>
 
       {error && <p className="mt-3 text-xs text-red-700">{error}</p>}
 
-      {(mode === 'confirmSignUp' || mode === 'confirmSignIn') && (
+      {mode === 'confirmSignUp' && (
         <button
           type="button"
           disabled={busy}
           onClick={() => {
             setCode('');
             setError(null);
-            setMode('signIn');
+            setMode('signUp');
           }}
           className="mt-3 w-full min-h-[40px] text-xs text-[#4c5372] hover:text-[#1e2442] underline underline-offset-4 cursor-pointer disabled:opacity-60"
         >
-          Back to sign in
+          Back to sign up
         </button>
       )}
 

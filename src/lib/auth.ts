@@ -88,40 +88,38 @@ async function getRequiredAuthenticatedUser(): Promise<AuthUser> {
 export async function registerAccount(
   email: string,
   name: string,
+  password: string,
 ): Promise<boolean> {
   const cognitoAuth = await getCognitoAuth();
   const result = await cognitoAuth.signUp({
     username: email,
+    password,
     options: {
       userAttributes: { email, name },
-      autoSignIn: { authFlowType: 'USER_AUTH', preferredChallenge: 'EMAIL_OTP' },
     },
   });
   if (result.nextStep.signUpStep === 'CONFIRM_SIGN_UP') return true;
-  if (result.nextStep.signUpStep === 'COMPLETE_AUTO_SIGN_IN') {
-    const signIn = await cognitoAuth.autoSignIn();
-    if (!signIn.isSignedIn) {
-      throw new Error(`Cognito sign-in needs another step: ${signIn.nextStep.signInStep}`);
-    }
-  }
-  return false;
+  if (result.nextStep.signUpStep === 'DONE') return false;
+  throw new Error(`Account creation needs another step: ${result.nextStep.signUpStep}`);
 }
 
-export async function confirmAccount(email: string, code: string): Promise<AuthUser> {
+export async function confirmAccount(
+  email: string,
+  code: string,
+  password: string,
+): Promise<AuthUser> {
   const cognitoAuth = await getCognitoAuth();
   const confirmation = await cognitoAuth.confirmSignUp({
     username: email,
     confirmationCode: code,
   });
-  if (confirmation.nextStep.signUpStep !== 'COMPLETE_AUTO_SIGN_IN') {
-    throw new Error('Email confirmed. Return to sign in to request a one-time code.');
+  if (confirmation.nextStep.signUpStep !== 'DONE') {
+    throw new Error(
+      `Email confirmation needs another step: ${confirmation.nextStep.signUpStep}`,
+    );
   }
 
-  const signIn = await cognitoAuth.autoSignIn();
-  if (!signIn.isSignedIn) {
-    throw new Error(`Cognito sign-in needs another step: ${signIn.nextStep.signInStep}`);
-  }
-  return getRequiredAuthenticatedUser();
+  return signInAccount(email, password);
 }
 
 export async function signInAccount(
@@ -150,29 +148,6 @@ export async function signInAccount(
     );
   }
 
-  return getRequiredAuthenticatedUser();
-}
-
-export async function requestSignInCode(email: string): Promise<boolean> {
-  const cognitoAuth = await getCognitoAuth();
-  const result = await cognitoAuth.signIn({
-    username: email,
-    options: { authFlowType: 'USER_AUTH', preferredChallenge: 'EMAIL_OTP' },
-  });
-  if (result.isSignedIn) return false;
-  if (result.nextStep.signInStep === 'CONFIRM_SIGN_IN_WITH_EMAIL_CODE') return true;
-  if (result.nextStep.signInStep === 'CONFIRM_SIGN_UP') {
-    throw new Error('Confirm your email address by creating an account first.');
-  }
-  throw new Error(`Cognito sign-in needs another step: ${result.nextStep.signInStep}`);
-}
-
-export async function confirmSignInCode(code: string): Promise<AuthUser> {
-  const cognitoAuth = await getCognitoAuth();
-  const result = await cognitoAuth.confirmSignIn({ challengeResponse: code });
-  if (!result.isSignedIn) {
-    throw new Error(`Cognito sign-in needs another step: ${result.nextStep.signInStep}`);
-  }
   return getRequiredAuthenticatedUser();
 }
 

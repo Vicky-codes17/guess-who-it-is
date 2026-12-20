@@ -16,12 +16,13 @@ Built during Winter Hacks (Bharat Builds Tour) on AWS.
    `JarApiUrl` output and set the Cognito variables from `CognitoRegion`,
    `CognitoUserPoolId`, and `CognitoUserPoolClientId`. The Cognito app client is
    public; do not add a client secret or AWS credentials to the frontend.
-3. Run `npm ci` and `npm run dev`, then sign up with an email address and
-   confirm the code sent by Cognito.
+3. Run `npm ci` and `npm run dev`. Sign in with an email and password, or
+   create an account with your name, email, and password, then confirm the
+   code sent by Cognito.
 
-The existing Cognito pool and app client must have email OTP enabled
-(`EMAIL_OTP` and `ALLOW_USER_AUTH`); the SAM template does not create or
-configure Cognito resources.
+The existing Cognito pool must allow password sign-in and email verification.
+Its public app client must allow the `USER_AUTH` flow; the SAM template does
+not create or configure Cognito resources.
 
 The deployed stack creates a private, encrypted S3 bucket. Photos are sent
 directly to S3 using short-lived, authenticated upload forms; downloads use

@@ -22,10 +22,9 @@ import {
 } from './lib/api';
 import {
   confirmAccount,
-  confirmSignInCode,
   getAuthenticatedUser,
   registerAccount,
-  requestSignInCode,
+  signInAccount,
   signOutAccount,
   type AuthUser,
 } from './lib/auth';
@@ -283,18 +282,13 @@ export default function App() {
     };
   }, [oidcAuth.isLoading, oidcAuth.user]);
 
-  const handleSignIn = async (email: string): Promise<boolean> => {
+  const handleSignIn = async (email: string, password: string): Promise<void> => {
     setAuthBusy(true);
     setAuthError(null);
     try {
-      const needsCode = await requestSignInCode(email);
-      if (!needsCode) {
-        const user = await getAuthenticatedUser();
-        if (!user) throw new Error('Cognito did not return an authenticated user.');
-        setAuthUser(user);
-        await loadMyJars(user);
-      }
-      return needsCode;
+      const user = await signInAccount(email, password);
+      setAuthUser(user);
+      await loadMyJars(user);
     } finally {
       setAuthBusy(false);
     }
@@ -303,14 +297,14 @@ export default function App() {
   const handleSignUp = async (
     email: string,
     name: string,
+    password: string,
   ): Promise<boolean> => {
     setAuthBusy(true);
     setAuthError(null);
     try {
-      const needsConfirmation = await registerAccount(email, name);
+      const needsConfirmation = await registerAccount(email, name, password);
       if (!needsConfirmation) {
-        const user = await getAuthenticatedUser();
-        if (!user) throw new Error('Cognito did not return an authenticated user.');
+        const user = await signInAccount(email, password);
         setAuthUser(user);
         await loadMyJars(user);
       }
@@ -323,23 +317,12 @@ export default function App() {
   const handleConfirmSignUp = async (
     email: string,
     code: string,
+    password: string,
   ) => {
     setAuthBusy(true);
     setAuthError(null);
     try {
-      const user = await confirmAccount(email, code);
-      setAuthUser(user);
-      await loadMyJars(user);
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleConfirmSignIn = async (code: string) => {
-    setAuthBusy(true);
-    setAuthError(null);
-    try {
-      const user = await confirmSignInCode(code);
+      const user = await confirmAccount(email, code, password);
       setAuthUser(user);
       await loadMyJars(user);
     } finally {
@@ -802,7 +785,6 @@ export default function App() {
               onSignIn={handleSignIn}
               onSignUp={handleSignUp}
               onConfirmSignUp={handleConfirmSignUp}
-              onConfirmSignIn={handleConfirmSignIn}
               onSignOut={handleSignOut}
               onStartCloudJar={startJar}
               onOpenExistingJar={openExistingJar}
