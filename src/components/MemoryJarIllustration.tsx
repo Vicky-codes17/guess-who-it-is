@@ -15,6 +15,7 @@ interface MemoryJarIllustrationProps {
   bounceKey?: number;
   isShaking?: boolean;
   emptyJar?: boolean;
+  includeRevealedNotes?: boolean;
   compact?: boolean;
   glowIntensity?: 'soft' | 'bright';
 }
@@ -25,10 +26,13 @@ export const MemoryJarIllustration: React.FC<MemoryJarIllustrationProps> = ({
   bounceKey = 0,
   isShaking = false,
   emptyJar = false,
+  includeRevealedNotes = false,
   compact = false,
   glowIntensity = 'soft',
 }) => {
-  const visibleNotes = emptyJar ? [] : notes.filter((n) => !n.revealed);
+  const visibleNotes = emptyJar
+    ? []
+    : notes.filter((n) => includeRevealedNotes || !n.revealed);
   const maxWidthClass = compact ? 'w-[210px] sm:w-[235px]' : 'w-[255px] sm:w-[290px]';
 
   // Fullness / "almost gonna break — but never breaks!" cartoon pressure tiers

@@ -352,6 +352,31 @@ export default function App() {
     await loadMyJars(authUser);
   };
 
+  const deleteJar = async (target: JarDoc) => {
+    if (!authUser || target.hostUid !== authUser.id) {
+      setAppError('Only the jar owner can delete it.');
+      return;
+    }
+
+    setBusy(true);
+    setAppError(null);
+    try {
+      await apiRequest(`/jars/${apiPath(target.id)}`, { method: 'DELETE' });
+      setMyJars((current) => current.filter((item) => item.id !== target.id));
+      if (jar?.id === target.id) {
+        setJar(null);
+        setJarIsOwner(false);
+        setMembers([]);
+        setNotes([]);
+        setScreen('welcome');
+      }
+    } catch (reason) {
+      setAppError(reason instanceof Error ? reason.message : 'Could not delete the jar.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const startJar = (hostName: string) => {
     if (!authUser) return;
     setBusy(true);
@@ -776,6 +801,7 @@ export default function App() {
             <WelcomeView
               key="welcome"
               isOwner={Boolean(authUser)}
+              currentUserId={authUser?.id || ''}
               userName={authUser?.name || 'Friend'}
               myJars={myJars}
               initialJoinCode={initialJoinCode}
@@ -788,6 +814,7 @@ export default function App() {
               onSignOut={handleSignOut}
               onStartCloudJar={startJar}
               onOpenExistingJar={openExistingJar}
+              onDeleteJar={(target) => void deleteJar(target)}
               onKnockWithCode={handleKnockWithCode}
             />
           )}

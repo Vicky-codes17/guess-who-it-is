@@ -238,6 +238,7 @@ export const RevealCeremonyView: React.FC<RevealCeremonyViewProps> = ({
             initial={{ opacity: 0, scaleY: 0.35, scaleX: 0.65, rotate: -4 }}
             animate={{ opacity: 1, scaleY: 1, scaleX: 1, rotate: 0 }}
             transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+            style={{ transformOrigin: 'top center' }}
             className="w-full flex flex-col items-center"
           >
             {/* 3D Flippable Cream Memory Note */}
@@ -350,7 +351,7 @@ export const RevealCeremonyView: React.FC<RevealCeremonyViewProps> = ({
                         : `Surprise! You guessed ${selectedGuess}.`}
                     </p>
 
-                    <p className="mt-3 text-xs text-[#4c5372] max-w-xs line-clamp-2 italic">
+                    <p className="mt-3 text-sm text-[#4c5372] max-w-xs max-h-[30vh] overflow-y-auto whitespace-pre-wrap break-words italic">
                       “{currentNote.content}”
                     </p>
                   </motion.div>

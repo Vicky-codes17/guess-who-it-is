@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Check, DoorClosed, KeyRound, Link2 } from 'lucide-react';
+import { Check, DoorClosed, KeyRound, Link2, Trash2 } from 'lucide-react';
 import { TitleHeader } from './TitleHeader';
 import { AuthPanel } from './AuthPanel';
 import { JarDoc } from '../types/jar';
@@ -17,6 +17,7 @@ function buildJarShareUrl(joinCode: string): string {
 
 interface WelcomeViewProps {
   isOwner: boolean;
+  currentUserId: string;
   userName: string;
   myJars: JarDoc[];
   initialJoinCode?: string;
@@ -29,11 +30,13 @@ interface WelcomeViewProps {
   onSignOut: () => void;
   onStartCloudJar: (hostName: string) => void;
   onOpenExistingJar: (jar: JarDoc) => void;
+  onDeleteJar: (jar: JarDoc) => void;
   onKnockWithCode: (code: string, greeting: string) => Promise<void>;
 }
 
 export const WelcomeView: React.FC<WelcomeViewProps> = ({
   isOwner,
+  currentUserId,
   userName,
   myJars,
   initialJoinCode = '',
@@ -46,6 +49,7 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
   onSignOut,
   onStartCloudJar,
   onOpenExistingJar,
+  onDeleteJar,
   onKnockWithCode,
 }) => {
   const [showStartSlip, setShowStartSlip] = useState(false);
@@ -474,6 +478,32 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
                             Share link
                           </>
                         )}
+                      </button>
+                    </div>
+                  )}
+
+                  {jar.hostUid === currentUserId && (
+                    <div className="mt-3 pt-2.5 border-t border-[#1e2442]/10 flex justify-end">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={`Delete ${jar.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          soundEngine.playTap();
+                          if (
+                            window.confirm(
+                              `Permanently delete "${jar.title}" and all its memories?`,
+                            )
+                          ) {
+                            onDeleteJar(jar);
+                          }
+                        }}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-red-800/20 px-2.5 py-1 text-xs font-semibold text-red-800 hover:bg-red-100/70 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete jar
                       </button>
                     </div>
                   )}

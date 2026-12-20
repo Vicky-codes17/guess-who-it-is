@@ -248,6 +248,7 @@ export const FoldingSealAnimation: React.FC<FoldingSealAnimationProps> = ({
           lidState={lidState}
           bounceKey={bounceKey}
           glowIntensity={stage === 'bounce_close' ? 'bright' : 'soft'}
+          includeRevealedNotes
         />
       </div>
 

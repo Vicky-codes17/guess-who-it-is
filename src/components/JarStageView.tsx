@@ -74,6 +74,7 @@ export const JarStageView: React.FC<JarStageViewProps> = ({
           lidState={mode === 'locked' ? 'locked' : 'closed'}
           bounceKey={bounceKey}
           glowIntensity={sealedCount > 0 ? 'bright' : 'soft'}
+          includeRevealedNotes
         />
       </div>
 
