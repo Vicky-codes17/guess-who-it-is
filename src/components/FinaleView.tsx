@@ -45,6 +45,7 @@ export const FinaleView: React.FC<FinaleViewProps> = ({
 }) => {
   const [focusedNote, setFocusedNote] = useState<MemoryNote | null>(null);
   const [focusedPhoto, setFocusedPhoto] = useState<{ dataUrl: string; caption: string } | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
   useEffect(() => {
     soundEngine.playReveal(true);
@@ -53,6 +54,7 @@ export const FinaleView: React.FC<FinaleViewProps> = ({
   useEffect(() => {
     let active = true;
     setFocusedPhoto(null);
+    setPhotoError(null);
     if (!focusedNote) return;
     if (focusedNote.photoDataUrl) {
       setFocusedPhoto({
@@ -64,7 +66,13 @@ export const FinaleView: React.FC<FinaleViewProps> = ({
         .then((res) => {
           if (active && res) setFocusedPhoto(res);
         })
-        .catch(() => {});
+        .catch((reason: unknown) => {
+          if (active) {
+            setPhotoError(
+              reason instanceof Error ? reason.message : 'Could not load this photo.',
+            );
+          }
+        });
     }
     return () => {
       active = false;
@@ -277,6 +285,11 @@ export const FinaleView: React.FC<FinaleViewProps> = ({
                       </p>
                     )}
                   </div>
+                )}
+                {photoError && (
+                  <p className="mt-3 text-xs text-red-700" role="alert">
+                    {photoError}
+                  </p>
                 )}
 
                 <div className="mt-6 pt-3 border-t border-[#1e2442]/12 flex items-center gap-3">

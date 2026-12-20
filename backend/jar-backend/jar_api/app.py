@@ -19,7 +19,12 @@ JOIN_CODES_TABLE = os.environ.get("JOIN_CODES_TABLE", "JoinCodes")
 MEMBERS_TABLE = os.environ.get("MEMBERS_TABLE", "Members")
 NOTES_TABLE = os.environ.get("NOTES_TABLE", "Notes")
 GUESSES_TABLE = os.environ.get("GUESSES_TABLE", "Guesses")
+PHOTOS_BUCKET = os.environ.get("PHOTOS_BUCKET", "")
+WEB_ORIGIN = os.environ.get("WEB_ORIGIN", "http://localhost:3000")
 MAX_NOTE_LENGTH = 2000
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+MAX_PHOTO_CAPTION_LENGTH = 80
+PHOTO_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
 LOCAL_AUTH_BYPASS = (
     os.environ.get("LOCAL_AUTH_BYPASS", "false").lower() == "true"
     and DYNAMODB_ENDPOINT is not None
@@ -44,6 +49,7 @@ if DYNAMODB_ENDPOINT:
 try:
     dynamodb = boto3.resource("dynamodb", **resource_options)
     dynamodb_client = boto3.client("dynamodb", **resource_options)
+    s3_client = boto3.client("s3", region_name=REGION)
     jars_table = dynamodb.Table(JARS_TABLE)
     join_codes_table = dynamodb.Table(JOIN_CODES_TABLE)
     members_table = dynamodb.Table(MEMBERS_TABLE)
@@ -63,7 +69,13 @@ def json_default(value):
 def response(status_code, body):
     return {
         "statusCode": status_code,
-        "headers": {"Content-Type": "application/json"},
+        "headers": {
+            "Content-Type": "application/json",
+            "Access-Control-Allow-Origin": WEB_ORIGIN,
+            "Access-Control-Allow-Headers": "Authorization,Content-Type",
+            "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
+            "Vary": "Origin",
+        },
         "body": json.dumps(body, default=json_default),
     }
 
@@ -301,7 +313,7 @@ def _list_user_jars(user_id, requested_user_id):
         for jar in owned:
             public_jar = {
                 key: value for key, value in jar.items()
-                if key not in {"joinCode", "hostUid"}
+                if key != "hostUid"
             }
             public_jar["role"] = "owner"
             jars[jar["jarId"]] = public_jar
@@ -433,6 +445,9 @@ def _join_jar(jar_id, user_id, event):
     if not isinstance(join_code, str) or not join_code.strip():
         return response(400, {"message": "joinCode is required"})
     join_code = join_code.strip().upper()
+    greeting = body.get("greeting", "")
+    if not isinstance(greeting, str) or len(greeting.strip()) > 80:
+        return response(400, {"message": "greeting must be at most 80 characters"})
 
     try:
         code_result = join_codes_table.get_item(Key={"joinCode": join_code})
@@ -452,6 +467,8 @@ def _join_jar(jar_id, user_id, event):
             "displayName": _display_name(event, user_id),
             "requestedAt": datetime.now(timezone.utc).isoformat(),
         }
+        if greeting.strip():
+            member["greeting"] = greeting.strip()
         members_table.put_item(
             Item=member,
             ConditionExpression="attribute_not_exists(userId) OR #status = :rejected",
@@ -469,7 +486,56 @@ def _join_jar(jar_id, user_id, event):
         return response(500, {"message": "Could not request membership"})
 
 
-def _list_members(jar_id, user_id):
+def _join_by_code(user_id, event):
+    body, error = _request_body(event)
+    if error:
+        return error
+    join_code = body.get("joinCode")
+    if not isinstance(join_code, str) or not join_code.strip():
+        return response(400, {"message": "joinCode is required"})
+
+    try:
+        result = join_codes_table.get_item(
+            Key={"joinCode": join_code.strip().upper()}
+        )
+        code_record = result.get("Item")
+        if not code_record:
+            return response(404, {"message": "Invalid join code"})
+        return _join_jar(code_record["jarId"], user_id, event)
+    except (BotoCoreError, ClientError):
+        logger.exception("Could not find jar for join code")
+        return response(500, {"message": "Could not request membership"})
+
+
+def _get_own_membership(jar_id, user_id):
+    try:
+        member = _get_member(jar_id, user_id)
+        if not member:
+            return response(404, {"message": "Membership request not found"})
+        jar = _get_jar(jar_id)
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        return response(
+            200,
+            {
+                "membership": member,
+                "jar": {
+                    "jarId": jar["jarId"],
+                    "title": jar["title"],
+                    "hostName": jar["hostName"],
+                    "phase": jar["phase"],
+                    "unlockDate": jar.get("unlockDate", ""),
+                    "noteCount": jar.get("noteCount", 0),
+                    "createdAt": jar.get("createdAt"),
+                },
+            },
+        )
+    except (BotoCoreError, ClientError):
+        logger.exception("Could not load membership for jar %s", jar_id)
+        return response(500, {"message": "Could not load membership"})
+
+
+def _list_members(jar_id, user_id, include_host=False):
     try:
         jar = _get_jar(jar_id)
         if not jar:
@@ -485,10 +551,22 @@ def _list_members(jar_id, user_id):
                 "userId": member["userId"],
                 "displayName": member.get("displayName", member["userId"]),
                 "joinedAt": member.get("reviewedAt", member.get("requestedAt")),
+                **({"greeting": member["greeting"]} if member.get("greeting") else {}),
             }
             for member in members
             if member.get("status") == "approved"
         ]
+        if include_host:
+            approved.insert(
+                0,
+                {
+                    "userId": jar["hostUid"],
+                    "displayName": jar.get("hostName", jar["hostUid"]),
+                    "joinedAt": jar.get("createdAt"),
+                    "status": "approved",
+                    "role": "owner",
+                },
+            )
         return response(200, {"members": approved})
     except (BotoCoreError, ClientError):
         logger.exception("Could not list members for jar %s", jar_id)
@@ -554,7 +632,15 @@ def _review_member(jar_id, member_id, user_id, event):
 
 
 def _validate_note_fields(body, jar, existing=None):
-    allowed_fields = {"content", "visibility", "recipientIds"}
+    allowed_fields = {
+        "content",
+        "visibility",
+        "recipientIds",
+        "aboutName",
+        "anonymous",
+        "paperTint",
+        "photoCaption",
+    }
     if set(body) - allowed_fields:
         return None, response(400, {"message": "Request contains unsupported fields"})
 
@@ -608,10 +694,44 @@ def _validate_note_fields(body, jar, existing=None):
                 400, {"message": "Every recipient must be an approved jar participant"}
             )
 
+    about_name = body.get("aboutName", (existing or {}).get("aboutName", "Everyone"))
+    if not isinstance(about_name, str) or len(about_name.strip()) > 60:
+        return None, response(400, {"message": "aboutName must be at most 60 characters"})
+    about_name = about_name.strip() or "Everyone"
+
+    anonymous = body.get("anonymous", (existing or {}).get("anonymous", False))
+    if not isinstance(anonymous, bool):
+        return None, response(400, {"message": "anonymous must be a boolean"})
+
+    paper_tint = body.get("paperTint", (existing or {}).get("paperTint", "cream"))
+    if not isinstance(paper_tint, str) or paper_tint not in {
+        "cream",
+        "warm",
+        "honey",
+        "blush",
+    }:
+        return None, response(400, {"message": "paperTint is invalid"})
+
+    photo_caption = body.get(
+        "photoCaption", (existing or {}).get("photoCaption", "")
+    )
+    if (
+        not isinstance(photo_caption, str)
+        or len(photo_caption.strip()) > MAX_PHOTO_CAPTION_LENGTH
+    ):
+        return None, response(
+            400,
+            {"message": f"photoCaption must be at most {MAX_PHOTO_CAPTION_LENGTH} characters"},
+        )
+
     return {
         "content": content,
         "visibility": visibility,
         "recipientIds": recipient_ids,
+        "aboutName": about_name,
+        "anonymous": anonymous,
+        "paperTint": paper_tint,
+        "photoCaption": photo_caption.strip(),
     }, None
 
 
@@ -628,6 +748,11 @@ def _public_note(note, user_id, guess=None):
         "noteId": note["noteId"],
         "content": note["content"],
         "visibility": note["visibility"],
+        "aboutName": note.get("aboutName", "Everyone"),
+        "anonymous": note.get("anonymous", False),
+        "paperTint": note.get("paperTint", "cream"),
+        "hasPhoto": bool(note.get("photoKey")),
+        "photoCaption": note.get("photoCaption", ""),
         "createdAt": note["createdAt"],
     }
     if note.get("updatedAt"):
@@ -1088,6 +1213,232 @@ def _get_results(jar_id, user_id):
         return response(500, {"message": "Could not load results"})
 
 
+def _create_photo_upload(note_id, user_id, event):
+    if not PHOTOS_BUCKET:
+        return response(503, {"message": "Photo storage is not configured"})
+    body, error = _request_body(event)
+    if error:
+        return error
+
+    content_type = body.get("contentType")
+    content_length = body.get("contentLength")
+    if content_type not in PHOTO_CONTENT_TYPES:
+        return response(400, {"message": "contentType must be JPEG, PNG, or WebP"})
+    if (
+        not isinstance(content_length, int)
+        or isinstance(content_length, bool)
+        or not 1 <= content_length <= MAX_PHOTO_BYTES
+    ):
+        return response(
+            400,
+            {"message": f"contentLength must be between 1 and {MAX_PHOTO_BYTES} bytes"},
+        )
+
+    try:
+        result = notes_table.get_item(Key={"noteId": note_id})
+        note = result.get("Item")
+        if not note:
+            return response(404, {"message": "Note not found"})
+        if note.get("authorId") != user_id:
+            return response(403, {"message": "Only the note author can upload a photo"})
+        jar = _get_jar(note["jarId"])
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        if jar.get("phase") == "opened":
+            return response(409, {"message": "Photos cannot be added after the jar opens"})
+        if not _is_approved_participant(jar, user_id):
+            return response(403, {"message": "Only approved participants can upload photos"})
+        if note.get("photoKey"):
+            return response(409, {"message": "A photo is already attached to this note"})
+
+        photo_key = (
+            f"jars/{note['jarId']}/notes/{note_id}/{uuid.uuid4()}"
+        )
+        upload = s3_client.generate_presigned_post(
+            Bucket=PHOTOS_BUCKET,
+            Key=photo_key,
+            Fields={"Content-Type": content_type},
+            Conditions=[
+                {"Content-Type": content_type},
+                ["content-length-range", 1, MAX_PHOTO_BYTES],
+            ],
+            ExpiresIn=300,
+        )
+        _transact_write(
+            [
+                {
+                    "Update": {
+                        "TableName": NOTES_TABLE,
+                        "Key": {"noteId": {"S": note_id}},
+                        "UpdateExpression": (
+                            "SET pendingPhotoKey = :key, "
+                            "pendingPhotoSize = :size, "
+                            "pendingPhotoContentType = :contentType"
+                        ),
+                        "ConditionExpression": (
+                            "authorId = :author AND attribute_not_exists(photoKey)"
+                        ),
+                        "ExpressionAttributeValues": _serialize_values(
+                            {
+                                ":key": photo_key,
+                                ":size": content_length,
+                                ":contentType": content_type,
+                                ":author": user_id,
+                            }
+                        ),
+                    }
+                },
+                {
+                    "ConditionCheck": {
+                        "TableName": JARS_TABLE,
+                        "Key": {"jarId": {"S": note["jarId"]}},
+                        "ConditionExpression": "#phase = :door",
+                        "ExpressionAttributeNames": {"#phase": "phase"},
+                        "ExpressionAttributeValues": {":door": {"S": "door"}},
+                    }
+                },
+            ]
+        )
+        return response(
+            201,
+            {
+                "url": upload["url"],
+                "fields": upload["fields"],
+                "objectKey": photo_key,
+                "expiresIn": 300,
+            },
+        )
+    except ClientError as error:
+        if _client_error_code(error) in {
+            "ConditionalCheckFailedException",
+            "TransactionCanceledException",
+        }:
+            return response(409, {"message": "Jar state changed; retry the request"})
+        logger.exception("Could not prepare photo upload for note %s", note_id)
+        return response(500, {"message": "Could not prepare photo upload"})
+    except BotoCoreError:
+        logger.exception("Could not prepare photo upload for note %s", note_id)
+        return response(500, {"message": "Could not prepare photo upload"})
+
+
+def _finalize_photo_upload(note_id, user_id):
+    if not PHOTOS_BUCKET:
+        return response(503, {"message": "Photo storage is not configured"})
+    try:
+        result = notes_table.get_item(Key={"noteId": note_id})
+        note = result.get("Item")
+        if not note:
+            return response(404, {"message": "Note not found"})
+        if note.get("authorId") != user_id:
+            return response(403, {"message": "Only the note author can attach a photo"})
+        jar = _get_jar(note["jarId"])
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        if jar.get("phase") == "opened":
+            return response(409, {"message": "Photos cannot be added after the jar opens"})
+        photo_key = note.get("pendingPhotoKey")
+        expected_size = note.get("pendingPhotoSize")
+        content_type = note.get("pendingPhotoContentType")
+        if not photo_key or not expected_size or not content_type:
+            return response(409, {"message": "No photo upload is waiting to be attached"})
+
+        uploaded = s3_client.head_object(Bucket=PHOTOS_BUCKET, Key=photo_key)
+        if (
+            uploaded.get("ContentLength") != expected_size
+            or uploaded.get("ContentType") != content_type
+        ):
+            return response(400, {"message": "Uploaded photo does not match its signed upload"})
+
+        _transact_write(
+            [
+                {
+                    "Update": {
+                        "TableName": NOTES_TABLE,
+                        "Key": {"noteId": {"S": note_id}},
+                        "UpdateExpression": (
+                            "SET photoKey = :key, photoSize = :size, "
+                            "photoContentType = :contentType "
+                            "REMOVE pendingPhotoKey, pendingPhotoSize, "
+                            "pendingPhotoContentType"
+                        ),
+                        "ConditionExpression": (
+                            "authorId = :author AND pendingPhotoKey = :key"
+                        ),
+                        "ExpressionAttributeValues": _serialize_values(
+                            {
+                                ":key": photo_key,
+                                ":size": expected_size,
+                                ":contentType": content_type,
+                                ":author": user_id,
+                            }
+                        ),
+                    }
+                },
+                {
+                    "ConditionCheck": {
+                        "TableName": JARS_TABLE,
+                        "Key": {"jarId": {"S": note["jarId"]}},
+                        "ConditionExpression": "#phase = :door",
+                        "ExpressionAttributeNames": {"#phase": "phase"},
+                        "ExpressionAttributeValues": {":door": {"S": "door"}},
+                    }
+                },
+            ]
+        )
+        note["photoKey"] = photo_key
+        note["photoSize"] = expected_size
+        note["photoContentType"] = content_type
+        return response(200, _public_note(note, user_id))
+    except ClientError as error:
+        code = _client_error_code(error)
+        if code in {"404", "NoSuchKey", "NotFound"}:
+            return response(409, {"message": "Photo upload has not completed"})
+        if code in {
+            "ConditionalCheckFailedException",
+            "TransactionCanceledException",
+        }:
+            return response(409, {"message": "Jar state changed; retry the request"})
+        logger.exception("Could not attach photo to note %s", note_id)
+        return response(500, {"message": "Could not attach photo"})
+    except BotoCoreError:
+        logger.exception("Could not attach photo to note %s", note_id)
+        return response(500, {"message": "Could not attach photo"})
+
+
+def _get_note_photo_url(note_id, user_id):
+    if not PHOTOS_BUCKET:
+        return response(503, {"message": "Photo storage is not configured"})
+    try:
+        result = notes_table.get_item(Key={"noteId": note_id})
+        note = result.get("Item")
+        if not note:
+            return response(404, {"message": "Note not found"})
+        jar = _get_jar(note["jarId"])
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        if not _is_approved_participant(jar, user_id):
+            return response(403, {"message": "Only approved participants can view this photo"})
+        visible = (
+            _note_is_visible(note, user_id)
+            if jar.get("phase") == "opened"
+            else note.get("authorId") == user_id
+        )
+        if not visible:
+            return response(404, {"message": "Photo not found"})
+        if not note.get("photoKey"):
+            return response(404, {"message": "Photo not found"})
+
+        url = s3_client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": PHOTOS_BUCKET, "Key": note["photoKey"]},
+            ExpiresIn=300,
+        )
+        return response(200, {"url": url, "expiresIn": 300})
+    except (BotoCoreError, ClientError):
+        logger.exception("Could not prepare photo download for note %s", note_id)
+        return response(500, {"message": "Could not load photo"})
+
+
 def lambda_handler(event, context):
     method = event.get("httpMethod", "")
     path = event.get("path", "")
@@ -1105,13 +1456,25 @@ def lambda_handler(event, context):
     if method == "POST" and path == "/jars":
         return _create_jar(event, user_id)
 
+    if method == "POST" and path == "/join":
+        return _join_by_code(user_id, event)
+
     user_jars_match = re.fullmatch(r"/users/([^/]+)/jars", path)
     if method == "GET" and user_jars_match:
         return _list_user_jars(user_id, user_jars_match.group(1))
 
     member_route = re.fullmatch(r"/jars/([^/]+)/members", path)
     if method == "GET" and member_route:
-        return _list_members(member_route.group(1), user_id)
+        query = event.get("queryStringParameters") or {}
+        return _list_members(
+            member_route.group(1),
+            user_id,
+            include_host=query.get("includeHost") == "true",
+        )
+
+    membership_route = re.fullmatch(r"/jars/([^/]+)/membership", path)
+    if method == "GET" and membership_route:
+        return _get_own_membership(membership_route.group(1), user_id)
 
     requests_route = re.fullmatch(r"/jars/([^/]+)/requests", path)
     if method == "GET" and requests_route:
@@ -1141,6 +1504,17 @@ def lambda_handler(event, context):
     guess_route = re.fullmatch(r"/notes/([^/]+)/guess", path)
     if method == "POST" and guess_route:
         return _submit_guess(guess_route.group(1), user_id, event)
+
+    photo_upload_route = re.fullmatch(r"/notes/([^/]+)/photo-upload", path)
+    if method == "POST" and photo_upload_route:
+        return _create_photo_upload(photo_upload_route.group(1), user_id, event)
+
+    photo_route = re.fullmatch(r"/notes/([^/]+)/photo", path)
+    if method == "POST" and photo_route:
+        return _finalize_photo_upload(photo_route.group(1), user_id)
+    photo_url_route = re.fullmatch(r"/notes/([^/]+)/photo-url", path)
+    if method == "GET" and photo_url_route:
+        return _get_note_photo_url(photo_url_route.group(1), user_id)
 
     note_route = re.fullmatch(r"/notes/([^/]+)", path)
     if note_route:

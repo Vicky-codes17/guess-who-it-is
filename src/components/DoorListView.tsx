@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Check, Copy, DoorClosed, Link2, UserPlus } from 'lucide-react';
+import { Check, Copy, DoorClosed, Link2 } from 'lucide-react';
 import { FriendAvatar } from './FriendAvatar';
 import { JarDoc, JarMember } from '../types/jar';
 import { soundEngine } from '../lib/sound';
@@ -9,10 +9,9 @@ interface DoorListViewProps {
   jar: JarDoc;
   members: JarMember[];
   isHost: boolean;
-  isLocalMode: boolean;
-  onAllow: (member: JarMember) => void;
-  onReject: (member: JarMember) => void;
-  onAddKnocker: (name: string, greeting: string) => void;
+  onAllow: (member: JarMember) => Promise<void>;
+  onReject: (member: JarMember) => Promise<void>;
+  onRefresh: () => Promise<void>;
   onProceedToJar: () => void;
 }
 
@@ -20,16 +19,17 @@ export const DoorListView: React.FC<DoorListViewProps> = ({
   jar,
   members,
   isHost,
-  isLocalMode,
   onAllow,
   onReject,
-  onAddKnocker,
+  onRefresh,
   onProceedToJar,
 }) => {
-  const [friendName, setFriendName] = useState('');
-  const [greeting, setGreeting] = useState('');
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
   const [exitingDirection, setExitingDirection] = useState<Record<string, 'allow' | 'reject'>>({});
+  const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
 
   // Host Access
   const waitingMembers = isHost ? members.filter((m) => m.status === 'waiting') : [];
@@ -61,26 +61,22 @@ export const DoorListView: React.FC<DoorListViewProps> = ({
     window.setTimeout(() => setCopiedType(null), 2000);
   };
 
-  const handleAddFriend = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isHost) return;
-    const cleaned = friendName.trim();
-    if (!cleaned) return;
-    soundEngine.playPaperFold();
-    onAddKnocker(cleaned, greeting.trim() || 'Knocking outside the jar!');
-    setFriendName('');
-    setGreeting('');
-  };
-
-  const triggerDecision = (member: JarMember, decision: 'allow' | 'reject') => {
-    if (!isHost) return;
-    setExitingDirection((prev) => ({ ...prev, [member.id]: decision }));
-    if (decision === 'allow') {
-      soundEngine.playJarClink();
-      onAllow(member);
-    } else {
-      soundEngine.playPaperFold();
-      onReject(member);
+  const triggerDecision = async (member: JarMember, decision: 'allow' | 'reject') => {
+    if (!isHost || busyMemberId) return;
+    setBusyMemberId(member.id);
+    setDecisionError(null);
+    try {
+      if (decision === 'allow') await onAllow(member);
+      else await onReject(member);
+      setExitingDirection((prev) => ({ ...prev, [member.id]: decision }));
+      if (decision === 'allow') soundEngine.playJarClink();
+      else soundEngine.playPaperFold();
+    } catch (reason) {
+      setDecisionError(
+        reason instanceof Error ? reason.message : 'Could not update this request.',
+      );
+    } finally {
+      setBusyMemberId(null);
     }
   };
 
@@ -102,6 +98,11 @@ export const DoorListView: React.FC<DoorListViewProps> = ({
             : 'People inside this memory jar.'}
         </p>
       </div>
+      {decisionError && (
+        <p className="mt-3 text-sm text-red-300" role="alert">
+          {decisionError}
+        </p>
+      )}
 
       {/* Compact Profile Strip: Your profile + next person + "+N" */}
       <div className="mb-6 flex items-center justify-center gap-3">
@@ -146,7 +147,7 @@ export const DoorListView: React.FC<DoorListViewProps> = ({
       </div>
 
       {/* Host-only Private Share Actions (code kept hidden on screen) */}
-      {isHost && !isLocalMode && (
+      {isHost && (
         <div className="mb-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-sm text-[#fdf6e3]/80">
           <button
             type="button"
@@ -173,6 +174,33 @@ export const DoorListView: React.FC<DoorListViewProps> = ({
             {copiedType === 'code' ? 'Code copied' : 'Copy code'}
           </button>
         </div>
+      )}
+      {isHost && (
+        <button
+          type="button"
+          disabled={refreshing}
+          onClick={async () => {
+            setRefreshing(true);
+            setRefreshError(null);
+            try {
+              await onRefresh();
+            } catch (reason) {
+              setRefreshError(
+                reason instanceof Error ? reason.message : 'Could not refresh the door.',
+              );
+            } finally {
+              setRefreshing(false);
+            }
+          }}
+          className="mb-5 min-h-[38px] px-4 rounded-xl border border-[#fdf6e3]/25 text-xs text-[#fdf6e3]/75 hover:text-[#ffc857] hover:border-[#ffc857]/50 disabled:opacity-60 cursor-pointer"
+        >
+          {refreshing ? 'Checking the door…' : 'Refresh door requests'}
+        </button>
+      )}
+      {refreshError && (
+        <p className="mb-4 text-sm text-red-300" role="alert">
+          {refreshError}
+        </p>
       )}
 
       {/* HOST ONLY: Outside-the-door waiting cards */}
@@ -227,14 +255,16 @@ export const DoorListView: React.FC<DoorListViewProps> = ({
                     <div className="mt-4 flex items-center gap-3">
                       <button
                         type="button"
-                        onClick={() => triggerDecision(person, 'allow')}
+                        disabled={busyMemberId !== null}
+                        onClick={() => void triggerDecision(person, 'allow')}
                         className="btn-gold flex-1 min-h-[44px] rounded-xl px-4 py-2 text-sm font-semibold cursor-pointer whitespace-nowrap"
                       >
                         Allow
                       </button>
                       <button
                         type="button"
-                        onClick={() => triggerDecision(person, 'reject')}
+                        disabled={busyMemberId !== null}
+                        onClick={() => void triggerDecision(person, 'reject')}
                         className="btn-paper flex-1 min-h-[44px] rounded-xl px-4 py-2 text-sm font-semibold cursor-pointer whitespace-nowrap"
                       >
                         Reject
@@ -249,50 +279,12 @@ export const DoorListView: React.FC<DoorListViewProps> = ({
               <div className="rounded-2xl border border-dashed border-[#fdf6e3]/20 px-6 py-6 text-center">
                 <p className="font-serif text-lg text-[#fdf6e3]/90">Quiet outside the door</p>
                 <p className="text-xs text-[#fdf6e3]/60 mt-1">
-                  Share your code or send a knock below — friends wait here until you tap Allow.
+                  Share your invite code. New requests will appear here for approval.
                 </p>
               </div>
             )}
           </div>
 
-          {/* HOST ONLY: waiting List */}
-          <form
-            onSubmit={handleAddFriend}
-            className="mt-6 w-full rounded-2xl border-2 border-dashed border-[#ffc857]/35 bg-[#0e142e]/55 p-4 sm:p-5 text-left"
-          >
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#ffc857] mb-1">
-              <UserPlus className="w-4 h-4" />
-              <span>Add a friend outside the door</span>
-            </div>
-            <p className="text-xs text-[#fdf6e3]/65 mb-3">
-              Only you can add someone here — they’ll knock outside until you tap Allow.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                type="text"
-                maxLength={40}
-                value={friendName}
-                onChange={(e) => setFriendName(e.target.value)}
-                placeholder="Friend’s name"
-                className="flex-1 rounded-xl bg-[#fdf6e3] border-2 border-[#141b3c] px-3.5 py-2.5 text-sm text-[#1e2442] placeholder:text-[#4c5372]/55 focus:outline-none focus:border-[#ffc857]"
-              />
-              <input
-                type="text"
-                maxLength={80}
-                value={greeting}
-                onChange={(e) => setGreeting(e.target.value)}
-                placeholder="Knock note (optional)"
-                className="flex-1 rounded-xl bg-[#fdf6e3] border-2 border-[#141b3c] px-3.5 py-2.5 text-sm text-[#1e2442] placeholder:text-[#4c5372]/55 focus:outline-none focus:border-[#ffc857]"
-              />
-              <button
-                type="submit"
-                disabled={!friendName.trim()}
-                className="btn-gold min-h-[44px] rounded-xl px-5 py-2.5 text-sm font-semibold cursor-pointer whitespace-nowrap"
-              >
-                Knock
-              </button>
-            </div>
-          </form>
         </div>
       )}
 

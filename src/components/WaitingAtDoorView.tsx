@@ -7,14 +7,18 @@ interface WaitingAtDoorViewProps {
   member: JarMember | null;
   joinCode: string;
   onBack: () => void;
+  onRefresh: () => Promise<void>;
 }
 
 export const WaitingAtDoorView: React.FC<WaitingAtDoorViewProps> = ({
   member,
   joinCode,
   onBack,
+  onRefresh,
 }) => {
   const [phase, setPhase] = useState<'traveling' | 'knocking'>('traveling');
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const isRejected = member?.status === 'rejected';
 
   useEffect(() => {
@@ -31,6 +35,34 @@ export const WaitingAtDoorView: React.FC<WaitingAtDoorViewProps> = ({
       className="w-full max-w-md mx-auto px-5 pt-6 pb-16 flex flex-col items-center text-center"
     >
       {/* Traveling & Searching for the Jar Cartoon Animation */}
+      {!isRejected && (
+        <button
+          type="button"
+          disabled={refreshing}
+          onClick={async () => {
+            setRefreshing(true);
+            setRefreshError(null);
+            try {
+              await onRefresh();
+            } catch (reason) {
+              setRefreshError(
+                reason instanceof Error ? reason.message : 'Could not refresh the request.',
+              );
+            } finally {
+              setRefreshing(false);
+            }
+          }}
+          className="mt-5 min-h-[44px] px-5 rounded-xl border border-[#ffc857]/45 text-sm text-[#ffc857] hover:bg-[#ffc857]/10 disabled:opacity-60 cursor-pointer"
+        >
+          {refreshing ? 'Checking…' : 'Check door status'}
+        </button>
+      )}
+      {refreshError && (
+        <p className="mt-3 text-sm text-red-300" role="alert">
+          {refreshError}
+        </p>
+      )}
+
       {!isRejected && (
         <div className="relative w-full h-36 mb-4 flex items-center justify-between px-4 overflow-hidden">
           {/* Dotted starlight flight trail */}

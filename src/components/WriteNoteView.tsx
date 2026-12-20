@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { ChevronDown, Paperclip, Plus, Search, X } from 'lucide-react';
+import { motion } from 'motion/react';
+import { Paperclip, Search, X } from 'lucide-react';
 import {
   JarMember,
   NoteVisibility,
@@ -14,11 +14,9 @@ import { soundEngine } from '../lib/sound';
 
 interface WriteNoteViewProps {
   members: JarMember[];
-  isHost: boolean;
   defaultAuthorName: string;
   defaultTint: PaperTint;
-  onAddQuickFriend: (name: string) => void;
-  onSealNote: (draft: SealingDraft) => void;
+  onSealNote: (draft: SealingDraft) => Promise<void>;
   onCancel: () => void;
 }
 
@@ -37,10 +35,8 @@ const VISIBILITY_OPTIONS: { value: NoteVisibility; label: string }[] = [
 
 export const WriteNoteView: React.FC<WriteNoteViewProps> = ({
   members,
-  isHost,
   defaultAuthorName,
   defaultTint,
-  onAddQuickFriend,
   onSealNote,
   onCancel,
 }) => {
@@ -60,15 +56,9 @@ export const WriteNoteView: React.FC<WriteNoteViewProps> = ({
   const [aboutName, setAboutName] = useState<string>(
     uniqueMembers[0]?.displayName || 'Everyone',
   );
-  const [authorName, setAuthorName] = useState<string>(
-    defaultAuthorName || uniqueMembers[0]?.displayName || 'Friend',
-  );
   const [visibility, setVisibility] = useState<NoteVisibility>('everyone');
   const [paperTint, setPaperTint] = useState<PaperTint>(defaultTint);
 
-  // Searchable "Written secretly by" picker
-  const [writerMenuOpen, setWriterMenuOpen] = useState(false);
-  const [writerSearch, setWriterSearch] = useState('');
   const [aboutSearch, setAboutSearch] = useState('');
 
   // Optional single photo paperclip (strictly 1 photo max)
@@ -77,21 +67,11 @@ export const WriteNoteView: React.FC<WriteNoteViewProps> = ({
   const [photoCaption, setPhotoCaption] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
-
-  // Host-only quick add name
-  const [addingName, setAddingName] = useState(false);
-  const [newFriendName, setNewFriendName] = useState('');
-
-  const filteredWriters = uniqueMembers.filter((m) =>
-    m.displayName.toLowerCase().includes(writerSearch.trim().toLowerCase()),
-  );
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const filteredAboutMembers = uniqueMembers.filter((m) =>
     m.displayName.toLowerCase().includes(aboutSearch.trim().toLowerCase()),
-  );
-
-  const activeAuthorMember = uniqueMembers.find(
-    (m) => m.displayName.toLowerCase() === authorName.toLowerCase(),
   );
 
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -111,31 +91,27 @@ export const WriteNoteView: React.FC<WriteNoteViewProps> = ({
     }
   };
 
-  const handleAddInlineName = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isHost) return;
-    const cleaned = newFriendName.trim().slice(0, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
-    if (!cleaned) return;
-    soundEngine.playTap();
-    onAddQuickFriend(cleaned);
-    setAboutName(cleaned);
-    setNewFriendName('');
-    setAddingName(false);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = content.trim();
-    if (!trimmed) return;
-    onSealNote({
-      content: trimmed.slice(0, SCHEMA_LIMITS.NOTE_CONTENT_MAX),
-      aboutName: aboutName || 'Everyone',
-      authorName: authorName || defaultAuthorName || 'Friend',
-      visibility,
-      paperTint,
-      photoDataUrl,
-      photoCaption: photoCaption.trim().slice(0, SCHEMA_LIMITS.PHOTO_CAPTION_MAX),
-    });
+    if (!trimmed || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSealNote({
+        content: trimmed.slice(0, SCHEMA_LIMITS.NOTE_CONTENT_MAX),
+        aboutName: aboutName || 'Everyone',
+        authorName: defaultAuthorName || 'Friend',
+        visibility,
+        paperTint,
+        photoDataUrl,
+        photoCaption: photoCaption.trim().slice(0, SCHEMA_LIMITS.PHOTO_CAPTION_MAX),
+      });
+    } catch (reason) {
+      setSaveError(reason instanceof Error ? reason.message : 'Could not save this memory.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -351,43 +327,6 @@ export const WriteNoteView: React.FC<WriteNoteViewProps> = ({
               Everyone
             </button>
 
-            {isHost && !addingName && (
-              <button
-                type="button"
-                onClick={() => setAddingName(true)}
-                className="min-h-[42px] px-3.5 py-2 rounded-xl text-sm text-[#ffc857] border-2 border-dashed border-[#ffc857]/45 hover:border-[#ffc857] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4" />
-                Add name
-              </button>
-            )}
-
-            {isHost && addingName && (
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  maxLength={SCHEMA_LIMITS.DISPLAY_NAME_MAX}
-                  value={newFriendName}
-                  onChange={(e) => setNewFriendName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddInlineName(e);
-                    }
-                  }}
-                  placeholder="Friend’s name"
-                  autoFocus
-                  className="h-[42px] w-36 rounded-xl bg-[#fdf6e3] px-3 text-sm text-[#1e2442] focus:outline-none ring-2 ring-[#ffc857]"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddInlineName}
-                  className="btn-gold h-[42px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer"
-                >
-                  Add
-                </button>
-              </div>
-            )}
           </div>
         </div>
 
@@ -420,105 +359,16 @@ export const WriteNoteView: React.FC<WriteNoteViewProps> = ({
           </div>
         </div>
 
-        {/* Interactive searchable "Written secretly by" selector based on who entered this jar */}
-        <div className="w-full mt-6 text-left">
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playTap();
-              setWriterMenuOpen((open) => !open);
-            }}
-            aria-expanded={writerMenuOpen}
-            className="w-full min-h-[48px] rounded-2xl bg-[#fdf6e3]/10 border-2 border-[#fdf6e3]/20 hover:border-[#ffc857]/60 px-4 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <FriendAvatar
-                seed={activeAuthorMember?.avatarSeed ?? 2}
-                name={authorName}
-                size={32}
-                className="shrink-0"
-              />
-              <div className="min-w-0 text-left">
-                <span className="block text-[11px] text-[#fdf6e3]/65">
-                  Written secretly by (hidden until New Year’s Eve)
-                </span>
-                <span className="block text-sm font-semibold text-[#ffc857] truncate">
-                  {authorName}
-                </span>
-              </div>
-            </div>
-            <ChevronDown
-              className={`w-4 h-4 text-[#fdf6e3]/75 transition-transform shrink-0 ${
-                writerMenuOpen ? 'rotate-180' : ''
-              }`}
-            />
-          </button>
-
-          <AnimatePresence>
-            {writerMenuOpen && (
-              <motion.div
-                initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                transition={{ duration: 0.2 }}
-                className="mt-2 paper-surface rounded-2xl p-3.5 text-[#1e2442]"
-              >
-                <div className="relative mb-2.5">
-                  <Search className="w-4 h-4 text-[#4c5372]/65 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={writerSearch}
-                    onChange={(e) => setWriterSearch(e.target.value)}
-                    placeholder="Search people who entered this jar…"
-                    className="w-full h-10 rounded-xl bg-white/85 border border-[#1e2442]/18 pl-9 pr-3 text-sm text-[#1e2442] placeholder:text-[#4c5372]/55 focus:outline-none focus:border-[#d69824]"
-                  />
-                </div>
-
-                <div className="max-h-48 overflow-y-auto space-y-1">
-                  {filteredWriters.map((member) => {
-                    const selected =
-                      member.displayName.toLowerCase() === authorName.toLowerCase();
-                    return (
-                      <button
-                        key={`writer-${member.id}`}
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playTap();
-                          setAuthorName(member.displayName);
-                          setWriterMenuOpen(false);
-                          setWriterSearch('');
-                        }}
-                        className={`w-full min-h-[44px] rounded-xl px-3 py-2 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-[#ffc857]/35 font-semibold text-[#141b3c]'
-                            : 'hover:bg-[#1e2442]/6 text-[#1e2442]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <FriendAvatar
-                            seed={member.avatarSeed}
-                            name={member.displayName}
-                            size={30}
-                            className="shrink-0"
-                          />
-                          <span className="text-sm truncate">{member.displayName}</span>
-                        </div>
-                        <span className="text-xs text-[#4c5372] shrink-0">
-                          {member.role === 'host' ? 'Host' : 'Entered jar'}
-                        </span>
-                      </button>
-                    );
-                  })}
-
-                  {filteredWriters.length === 0 && (
-                    <p className="py-3 text-center text-xs text-[#4c5372]">
-                      No one with that name has entered the jar yet.
-                    </p>
-                  )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+        <div className="w-full mt-6 rounded-2xl bg-[#fdf6e3]/10 border border-[#fdf6e3]/20 px-4 py-3 flex items-center gap-3">
+          <FriendAvatar seed={uniqueMembers[0]?.avatarSeed ?? 2} name={defaultAuthorName} size={32} />
+          <div className="min-w-0 text-left">
+            <span className="block text-[11px] text-[#fdf6e3]/65">
+              Written secretly by (verified from your account)
+            </span>
+            <span className="block text-sm font-semibold text-[#ffc857] truncate">
+              {defaultAuthorName}
+            </span>
+          </div>
         </div>
 
         {/* Submit & Back */}
@@ -526,10 +376,10 @@ export const WriteNoteView: React.FC<WriteNoteViewProps> = ({
           <motion.button
             type="submit"
             whileTap={{ scale: 0.97 }}
-            disabled={!content.trim()}
+            disabled={!content.trim() || saving || photoBusy}
             className="btn-gold min-h-[50px] px-8 py-3 rounded-2xl text-base font-semibold cursor-pointer whitespace-nowrap"
           >
-            Seal & drop in jar
+            {saving ? 'Saving your memory…' : 'Seal & drop in jar'}
           </motion.button>
           <button
             type="button"
@@ -542,6 +392,7 @@ export const WriteNoteView: React.FC<WriteNoteViewProps> = ({
             Cancel
           </button>
         </div>
+        {saveError && <p className="mt-3 text-sm text-red-300">{saveError}</p>}
       </form>
     </motion.section>
   );

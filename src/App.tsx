@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { Volume2, VolumeX } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { DoorListView } from './components/DoorListView';
 import { FinaleView } from './components/FinaleView';
 import { FoldingSealAnimation } from './components/FoldingSealAnimation';
@@ -10,6 +10,23 @@ import { TitleHeader } from './components/TitleHeader';
 import { WaitingAtDoorView } from './components/WaitingAtDoorView';
 import { WelcomeView } from './components/WelcomeView';
 import { WriteNoteView } from './components/WriteNoteView';
+import {
+  apiRequest,
+  loadNotePhoto,
+  uploadNotePhoto,
+  type ApiJar,
+  type ApiMember,
+  type ApiNote,
+  type ApiScore,
+} from './lib/api';
+import {
+  confirmAccount,
+  getAuthenticatedUser,
+  registerAccount,
+  signInAccount,
+  signOutAccount,
+  type AuthUser,
+} from './lib/auth';
 import { soundEngine } from './lib/sound';
 import type {
   AppScreen,
@@ -35,230 +52,511 @@ const STAR_FIELD = [
 
 const PAPER_TINTS: PaperTint[] = ['cream', 'warm', 'honey', 'blush'];
 
-function createDemoJar(hostName: string) {
-  const jarId = `demo_${Date.now().toString(36)}`;
-  const hostUid = 'demo_host';
-  const jar: JarDoc = {
-    id: jarId,
-    title: `${hostName}’s December Jar`,
-    joinCode: 'COZY24',
-    hostUid,
-    hostName,
-    phase: 'door',
-    unlockDate: `${new Date().getFullYear()}-12-31`,
-    noteCount: 2,
+interface LoadedJar {
+  jar: JarDoc;
+  members: JarMember[];
+  notes: MemoryNote[];
+  isOwner: boolean;
+}
+
+interface ResultsResponse {
+  scores: ApiScore[];
+  notes: ApiNote[];
+}
+
+function avatarSeed(name: string): number {
+  return Array.from(name).reduce((seed, character) => (seed * 31 + character.charCodeAt(0)) % 12, 0);
+}
+
+function mapJar(apiJar: ApiJar, userId: string): JarDoc {
+  return {
+    id: apiJar.jarId,
+    title: apiJar.title,
+    joinCode: apiJar.joinCode || '',
+    hostUid: apiJar.hostUid || (apiJar.role === 'owner' ? userId : ''),
+    hostName: apiJar.hostName || 'Jar host',
+    phase: apiJar.phase === 'opened' ? 'ended' : 'door',
+    unlockDate: apiJar.unlockDate || '',
+    noteCount: apiJar.noteCount || 0,
     correctGuesses: 0,
     totalGuesses: 0,
     currentNoteIndex: 0,
-    memberUids: [hostUid],
+    memberUids: [],
   };
-  const members: JarMember[] = [
-    {
-      id: hostUid,
-      jarId,
-      userUid: hostUid,
-      displayName: hostName,
-      avatarSeed: 2,
-      greeting: 'Host of the jar',
-      role: 'host',
-      status: 'allowed',
-    },
-    {
-      id: 'demo_maya',
-      jarId,
-      userUid: hostUid,
-      displayName: 'Maya',
-      avatarSeed: 0,
-      greeting: 'I have the funniest summer story!',
-      role: 'friend',
-      status: 'waiting',
-    },
-    {
-      id: 'demo_leo',
-      jarId,
-      userUid: hostUid,
-      displayName: 'Leo',
-      avatarSeed: 1,
-      greeting: 'Knock knock — brought hot chocolate!',
-      role: 'friend',
-      status: 'waiting',
-    },
-  ];
-  const notes: MemoryNote[] = [
-    {
-      id: 'demo_note_maya',
-      jarId,
-      authorUid: 'demo_maya',
-      authorName: 'Maya',
-      aboutName: hostName,
-      visibility: 'everyone',
-      content:
-        'You stayed up with me after the fireworks, sharing the last cup of cocoa and making up stories about the stars.',
-      paperTint: 'warm',
-      foldAngle: -8,
-      dropOrder: 0,
-      revealed: false,
-      guessedName: '',
-      wasCorrect: false,
-    },
-    {
-      id: 'demo_note_leo',
-      jarId,
-      authorUid: 'demo_leo',
-      authorName: 'Leo',
-      aboutName: 'Maya',
-      visibility: 'everyone',
-      content:
-        'That rainy walk home turned into an accidental dance party under the tiny café awning.',
-      paperTint: 'honey',
-      foldAngle: 7,
-      dropOrder: 1,
-      revealed: false,
-      guessedName: '',
-      wasCorrect: false,
-    },
-  ];
-
-  return { jar, members, notes };
 }
 
-function createMember(
-  jar: JarDoc,
-  displayName: string,
-  greeting: string,
-  status: JarMember['status'],
-): JarMember {
+function mapMember(member: ApiMember, jarId: string, hostUid: string): JarMember {
+  const status =
+    member.status === 'approved'
+      ? 'allowed'
+      : member.status === 'rejected'
+        ? 'rejected'
+        : 'waiting';
   return {
-    id: `friend_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-    jarId: jar.id,
-    userUid: jar.hostUid,
-    displayName,
-    avatarSeed: Math.floor(Math.random() * 12),
-    greeting,
-    role: 'friend',
+    id: member.userId,
+    jarId,
+    userUid: member.userId,
+    displayName: member.displayName,
+    avatarSeed: avatarSeed(member.displayName),
+    greeting: member.greeting || '',
+    role: member.userId === hostUid || member.role === 'owner' ? 'host' : 'friend',
     status,
   };
 }
 
-function makeMemoryNote(jar: JarDoc, draft: SealingDraft, dropOrder: number): MemoryNote {
-  return {
-    id: `note_${Date.now().toString(36)}`,
-    jarId: jar.id,
-    authorUid: jar.hostUid,
-    authorName: draft.authorName,
-    aboutName: draft.aboutName,
-    visibility: draft.visibility,
-    content: draft.content,
-    paperTint: draft.paperTint,
-    hasPhoto: Boolean(draft.photoDataUrl),
-    photoDataUrl: draft.photoDataUrl || null,
-    photoCaption: draft.photoCaption || '',
-    foldAngle: Math.round(Math.random() * 36 - 18),
-    dropOrder,
-    revealed: false,
-    guessedName: '',
-    wasCorrect: false,
-  };
+function mapNotes(
+  apiNotes: ApiNote[],
+  members: JarMember[],
+  currentUser: AuthUser,
+): MemoryNote[] {
+  const names = new Map(members.map((member) => [member.userUid, member.displayName]));
+  return [...apiNotes]
+    .sort((left, right) => (left.createdAt || '').localeCompare(right.createdAt || ''))
+    .map((note, index) => {
+      const authorUid = note.authorId || '';
+      const guessedName = note.guess
+        ? names.get(note.guess.guessedAuthorId) || ''
+        : '';
+      return {
+        id: note.noteId,
+        jarId: '',
+        authorUid,
+        authorName: names.get(authorUid) || (note.isOwnNote ? currentUser.name : ''),
+        aboutName: note.aboutName || 'Everyone',
+        visibility: note.anonymous
+          ? 'anonymous'
+          : note.visibility === 'recipients'
+            ? 'recipient'
+            : 'everyone',
+        content: note.content,
+        paperTint: note.paperTint || 'cream',
+        hasPhoto: note.hasPhoto,
+        photoDataUrl: null,
+        photoCaption: note.photoCaption || '',
+        foldAngle: index % 2 === 0 ? -8 : 7,
+        dropOrder: index,
+        revealed: note.isOwnNote || Boolean(note.guess),
+        guessedName,
+        wasCorrect: note.guess?.correct || false,
+      };
+    });
+}
+
+function apiPath(id: string): string {
+  return encodeURIComponent(id);
 }
 
 export default function App() {
   const [screen, setScreen] = useState<AppScreen>('welcome');
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authBusy, setAuthBusy] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [appError, setAppError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [jar, setJar] = useState<JarDoc | null>(null);
+  const [jarIsOwner, setJarIsOwner] = useState(false);
+  const [myJars, setMyJars] = useState<JarDoc[]>([]);
   const [members, setMembers] = useState<JarMember[]>([]);
   const [notes, setNotes] = useState<MemoryNote[]>([]);
   const [sealingDraft, setSealingDraft] = useState<SealingDraft | null>(null);
   const [pendingNote, setPendingNote] = useState<MemoryNote | null>(null);
   const [waitingMember, setWaitingMember] = useState<JarMember | null>(null);
   const [waitingCode, setWaitingCode] = useState('');
+  const [waitingJarId, setWaitingJarId] = useState('');
   const [ceremonyNoteId, setCeremonyNoteId] = useState<string | null>(null);
   const [bounceKey, setBounceKey] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [myScore, setMyScore] = useState(0);
 
-  const isHost = Boolean(jar);
-  const myJars = jar ? [jar] : [];
-  const defaultAuthorName = jar?.hostName || 'Friend';
+  const userId = authUser?.id || '';
+  const isHost = jarIsOwner;
+  const initialJoinCode =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('code') || ''
+      : '';
+  const defaultAuthorName = authUser?.name || 'Friend';
+  const guessableNotes = notes.filter((note) => note.authorUid !== userId);
   const activeCeremonyNote =
-    notes.find((note) => note.id === ceremonyNoteId) ||
-    notes.find((note) => !note.revealed) ||
-    notes[0] ||
+    guessableNotes.find((note) => note.id === ceremonyNoteId && !note.revealed) ||
+    guessableNotes.find((note) => !note.revealed) ||
     null;
-  const revealedSoFar = notes.filter((note) => note.revealed).length;
-  const correctTotal = notes.filter((note) => note.revealed && note.wasCorrect).length;
+  const correctTotal = guessableNotes.filter(
+    (note) => note.revealed && note.wasCorrect,
+  ).length;
   const activeCeremonyIndex = activeCeremonyNote
-    ? notes.findIndex((note) => note.id === activeCeremonyNote.id) + 1
+    ? guessableNotes.findIndex((note) => note.id === activeCeremonyNote.id) + 1
     : 1;
 
-  const startJar = (hostName: string) => {
-    const demo = createDemoJar(hostName.trim() || 'Friend');
-    setJar(demo.jar);
-    setMembers(demo.members);
-    setNotes(demo.notes);
-    setWaitingMember(null);
-    setScreen('door');
-  };
-
-  const handleOpenExistingJar = (existingJar: JarDoc) => {
-    if (!jar || jar.id !== existingJar.id) return;
-    setScreen(
-      existingJar.phase === 'door'
-        ? 'door'
-        : existingJar.phase === 'locked'
-          ? 'locked'
-          : existingJar.phase === 'ended'
-            ? 'end'
-            : 'jar',
+  const loadMyJars = async (user: AuthUser): Promise<JarDoc[]> => {
+    const result = await apiRequest<{ jars: ApiJar[] }>(
+      `/users/${apiPath(user.id)}/jars`,
     );
+    const jars = result.jars.map((item) => mapJar(item, user.id));
+    setMyJars(jars);
+    return jars;
   };
 
-  const handleKnockWithCode = async (
-    code: string,
-    name: string,
-    greeting: string,
+  const loadJarData = async (summary: ApiJar, user: AuthUser): Promise<LoadedJar> => {
+    const ownerFromSummary =
+      summary.role === 'owner' || summary.hostUid === user.id;
+    const id = summary.jarId;
+    const [details, memberResult, noteResult] = await Promise.all([
+      apiRequest<ApiJar>(`/jars/${apiPath(id)}`),
+      apiRequest<{ members: ApiMember[] }>(
+        `/jars/${apiPath(id)}/members?includeHost=true`,
+      ),
+      apiRequest<{ notes: ApiNote[] }>(`/jars/${apiPath(id)}/notes`),
+    ]);
+    const isOwner = ownerFromSummary || details.hostUid === user.id;
+    const requests = isOwner
+      ? await apiRequest<{ requests: ApiMember[] }>(
+          `/jars/${apiPath(id)}/requests`,
+        )
+      : { requests: [] };
+    const hostUid = details.hostUid || (isOwner ? user.id : '');
+    const uniqueMembers = new Map<string, ApiMember>();
+    memberResult.members.forEach((member) => uniqueMembers.set(member.userId, member));
+    requests.requests.forEach((member) => uniqueMembers.set(member.userId, member));
+    const loadedMembers = [...uniqueMembers.values()].map((member) =>
+      mapMember(member, id, hostUid),
+    );
+    const loadedNotes = mapNotes(noteResult.notes, loadedMembers, user).map((note) => ({
+      ...note,
+      jarId: id,
+    }));
+    const loadedJar = mapJar(details, user.id);
+    loadedJar.memberUids = loadedMembers
+      .filter((member) => member.status === 'allowed')
+      .map((member) => member.userUid);
+
+    return { jar: loadedJar, members: loadedMembers, notes: loadedNotes, isOwner };
+  };
+
+  const showResults = async (
+    jarId: string,
+    participants: JarMember[],
+    user: AuthUser,
   ) => {
-    if (!jar || code !== jar.joinCode) {
-      throw new Error('No sample memory jar found with that 6-letter code.');
+    const result = await apiRequest<ResultsResponse>(
+      `/jars/${apiPath(jarId)}/results`,
+    );
+    const finalNotes = mapNotes(result.notes, participants, user).map((note) => ({
+      ...note,
+      jarId,
+    }));
+    setNotes(finalNotes);
+    setMyScore(result.scores.find((score) => score.userId === user.id)?.score || 0);
+    setJar((current) => (current ? { ...current, phase: 'ended' } : current));
+    setScreen('end');
+  };
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const user = await getAuthenticatedUser();
+        if (!active) return;
+        setAuthUser(user);
+        if (user) {
+          const response = await apiRequest<{ jars: ApiJar[] }>(
+            `/users/${apiPath(user.id)}/jars`,
+          );
+          if (active) setMyJars(response.jars.map((item) => mapJar(item, user.id)));
+        }
+      } catch (reason) {
+        if (active) {
+          setAuthError(
+            reason instanceof Error ? reason.message : 'Could not load your account.',
+          );
+        }
+      } finally {
+        if (active) setAuthBusy(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSignIn = async (email: string, password: string) => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const user = await signInAccount(email, password);
+      setAuthUser(user);
+      await loadMyJars(user);
+    } finally {
+      setAuthBusy(false);
     }
-    const member = createMember(jar, name || 'Friend', greeting, 'waiting');
+  };
+
+  const handleSignUp = async (
+    email: string,
+    password: string,
+    name: string,
+  ): Promise<boolean> => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const needsConfirmation = await registerAccount(email, password, name);
+      if (!needsConfirmation) {
+        const user = await signInAccount(email, password);
+        setAuthUser(user);
+        await loadMyJars(user);
+      }
+      return needsConfirmation;
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleConfirmSignUp = async (
+    email: string,
+    password: string,
+    code: string,
+  ) => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await confirmAccount(email, code);
+      const user = await signInAccount(email, password);
+      setAuthUser(user);
+      await loadMyJars(user);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = () => {
+    void signOutAccount()
+      .then(() => {
+        setAuthUser(null);
+        setMyJars([]);
+        setJar(null);
+        setMembers([]);
+        setNotes([]);
+        setScreen('welcome');
+        setAuthError(null);
+        setAppError(null);
+      })
+      .catch((reason: unknown) => {
+        setAppError(reason instanceof Error ? reason.message : 'Could not sign out.');
+      });
+  };
+
+  const refreshMyJars = async () => {
+    if (!authUser) return;
+    await loadMyJars(authUser);
+  };
+
+  const startJar = (hostName: string) => {
+    if (!authUser) return;
+    setBusy(true);
+    setAppError(null);
+    void (async () => {
+      try {
+        const created = await apiRequest<ApiJar>('/jars', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: `${hostName.trim() || authUser.name}'s December Jar`,
+            hostName: hostName.trim() || authUser.name,
+            unlockDate: '',
+          }),
+        });
+        const loaded = await loadJarData(created, authUser);
+        setJar(loaded.jar);
+        setJarIsOwner(loaded.isOwner);
+        setMembers(loaded.members);
+        setNotes(loaded.notes);
+        setScreen('door');
+        await refreshMyJars();
+      } catch (reason) {
+        setAppError(reason instanceof Error ? reason.message : 'Could not create the jar.');
+      } finally {
+        setBusy(false);
+      }
+    })();
+  };
+
+  const openExistingJar = (existingJar: JarDoc) => {
+    if (!authUser) return;
+    setBusy(true);
+    setAppError(null);
+    void (async () => {
+      try {
+        const loaded = await loadJarData(
+          {
+            jarId: existingJar.id,
+            title: existingJar.title,
+            joinCode: existingJar.joinCode,
+            hostUid: existingJar.hostUid,
+            hostName: existingJar.hostName,
+            phase: existingJar.phase === 'ended' ? 'opened' : 'door',
+            unlockDate: existingJar.unlockDate,
+            noteCount: existingJar.noteCount,
+            role: existingJar.hostUid === authUser.id ? 'owner' : 'member',
+          },
+          authUser,
+        );
+        setJar(loaded.jar);
+        setJarIsOwner(loaded.isOwner);
+        setMembers(loaded.members);
+        setNotes(loaded.notes);
+        if (loaded.jar.phase === 'ended') {
+          const next = loaded.notes.find(
+            (note) => note.authorUid !== authUser.id && !note.revealed,
+          );
+          if (next) {
+            setCeremonyNoteId(next.id);
+            setScreen('ceremony');
+          } else {
+            await showResults(loaded.jar.id, loaded.members, authUser);
+          }
+        } else {
+          setScreen('door');
+        }
+      } catch (reason) {
+        setAppError(reason instanceof Error ? reason.message : 'Could not open this jar.');
+      } finally {
+        setBusy(false);
+      }
+    })();
+  };
+
+  const handleKnockWithCode = async (code: string, greeting: string) => {
+    const member = await apiRequest<ApiMember>('/join', {
+      method: 'POST',
+      body: JSON.stringify({ joinCode: code, greeting }),
+    });
+    const waiting = mapMember(member, member.jarId, '');
     setWaitingCode(code);
-    setWaitingMember(member);
-    setMembers((current) => [...current, member]);
+    setWaitingJarId(member.jarId);
+    setWaitingMember(waiting);
     setScreen('waiting_at_door');
   };
 
-  const handleAllowMember = (member: JarMember) => {
-    setMembers((current) =>
-      current.map((item) => (item.id === member.id ? { ...item, status: 'allowed' } : item)),
+  const refreshWaitingRequest = async () => {
+    if (!authUser || !waitingJarId) return;
+    const result = await apiRequest<{ membership: ApiMember; jar: ApiJar }>(
+      `/jars/${apiPath(waitingJarId)}/membership`,
     );
-    if (waitingMember?.id === member.id) {
-      setWaitingMember({ ...member, status: 'allowed' });
+    const updatedMember = mapMember(result.membership, waitingJarId, '');
+    setWaitingMember(updatedMember);
+    if (result.membership.status === 'approved') {
+      const loaded = await loadJarData(result.jar, authUser);
+      setJar(loaded.jar);
+      setJarIsOwner(false);
+      setMembers(loaded.members);
+      setNotes(loaded.notes);
+      setWaitingMember(null);
+      setScreen('door');
+      await refreshMyJars();
     }
   };
 
-  const handleRejectMember = (member: JarMember) => {
-    setMembers((current) =>
-      current.map((item) => (item.id === member.id ? { ...item, status: 'rejected' } : item)),
-    );
-    if (waitingMember?.id === member.id) {
-      setWaitingMember({ ...member, status: 'rejected' });
-    }
-  };
-
-  const handleAddKnocker = (name: string, greeting: string) => {
-    if (jar) setMembers((current) => [...current, createMember(jar, name, greeting, 'waiting')]);
-  };
-
-  const handleAddQuickFriend = (name: string) => {
-    if (jar) {
-      setMembers((current) =>
-        [...current, createMember(jar, name, 'Added to the jar', 'allowed')],
-      );
-    }
-  };
-
-  const handleSealNote = (draft: SealingDraft) => {
+  const handleAllowMember = async (member: JarMember) => {
     if (!jar) return;
+    const updated = await apiRequest<ApiMember>(
+      `/jars/${apiPath(jar.id)}/members/${apiPath(member.userUid)}`,
+      { method: 'PUT', body: JSON.stringify({ status: 'approved' }) },
+    );
+    setMembers((current) =>
+      current.map((item) =>
+        item.id === member.id
+          ? { ...item, status: 'allowed', greeting: updated.greeting || item.greeting }
+          : item,
+      ),
+    );
+  };
+
+  const handleRejectMember = async (member: JarMember) => {
+    if (!jar) return;
+    await apiRequest<ApiMember>(
+      `/jars/${apiPath(jar.id)}/members/${apiPath(member.userUid)}`,
+      { method: 'PUT', body: JSON.stringify({ status: 'rejected' }) },
+    );
+    setMembers((current) =>
+      current.map((item) =>
+        item.id === member.id ? { ...item, status: 'rejected' } : item,
+      ),
+    );
+  };
+
+  const refreshDoorList = async () => {
+    if (!jar || !authUser) return;
+    const summary: ApiJar = {
+      jarId: jar.id,
+      title: jar.title,
+      joinCode: jar.joinCode,
+      hostUid: jar.hostUid,
+      hostName: jar.hostName,
+      phase: jar.phase === 'ended' ? 'opened' : 'door',
+      unlockDate: jar.unlockDate,
+      noteCount: jar.noteCount,
+      role: isHost ? 'owner' : 'member',
+    };
+    const loaded = await loadJarData(summary, authUser);
+    setJar(loaded.jar);
+    setMembers(loaded.members);
+    setNotes(loaded.notes);
+  };
+
+  const handleSealNote = async (draft: SealingDraft) => {
+    if (!jar || !authUser) throw new Error('Choose a jar before writing a note.');
+    const recipientIds =
+      draft.visibility === 'recipient'
+        ? members
+            .filter(
+              (member) =>
+                member.status === 'allowed' &&
+                member.displayName === draft.aboutName,
+            )
+            .map((member) => member.userUid)
+        : [];
+    if (draft.visibility === 'recipient' && recipientIds.length === 0) {
+      throw new Error('Choose an approved jar member for this private note.');
+    }
+
+    const created = await apiRequest<ApiNote>(`/jars/${apiPath(jar.id)}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({
+        content: draft.content,
+        visibility: draft.visibility === 'recipient' ? 'recipients' : 'everyone',
+        recipientIds,
+        aboutName: draft.aboutName,
+        anonymous: draft.visibility === 'anonymous',
+        paperTint: draft.paperTint,
+        photoCaption: draft.photoCaption || '',
+      }),
+    });
+    let savedNote = created;
+    if (draft.photoDataUrl) {
+      try {
+        await uploadNotePhoto(created.noteId, draft.photoDataUrl);
+        savedNote = { ...created, hasPhoto: true };
+      } catch (reason) {
+        try {
+          await apiRequest(`/notes/${apiPath(created.noteId)}`, { method: 'DELETE' });
+        } catch (cleanupReason) {
+          const cleanupMessage =
+            cleanupReason instanceof Error
+              ? cleanupReason.message
+              : 'The saved note could not be removed.';
+          throw new Error(
+            `Photo upload failed; note cleanup also failed: ${cleanupMessage}`,
+          );
+        }
+        throw reason;
+      }
+    }
+
+    const note = {
+      ...mapNotes([savedNote], members, authUser)[0],
+      jarId: jar.id,
+      photoDataUrl: draft.photoDataUrl || null,
+    };
     setSealingDraft(draft);
-    setPendingNote(makeMemoryNote(jar, draft, notes.length));
+    setPendingNote(note);
     setScreen('sealing');
   };
 
@@ -277,13 +575,29 @@ export default function App() {
 
   const handleSubmitGuess = async (
     note: MemoryNote,
-    guessedName: string,
+    guessedAuthorId: string,
   ): Promise<boolean> => {
-    const isCorrect = guessedName.trim().toLowerCase() === note.authorName.toLowerCase();
+    if (!authUser || !jar) throw new Error('Sign in before guessing.');
+    const result = await apiRequest<{
+      correct: boolean;
+      authorId: string;
+      guessedAuthorId: string;
+    }>(`/notes/${apiPath(note.id)}/guess`, {
+      method: 'POST',
+      body: JSON.stringify({ guessedAuthorId }),
+    });
+    const people = new Map(members.map((member) => [member.userUid, member.displayName]));
     setNotes((current) =>
       current.map((item) =>
         item.id === note.id
-          ? { ...item, revealed: true, guessedName, wasCorrect: isCorrect }
+          ? {
+              ...item,
+              authorUid: result.authorId,
+              authorName: people.get(result.authorId) || 'Jar member',
+              revealed: true,
+              guessedName: people.get(guessedAuthorId) || '',
+              wasCorrect: result.correct,
+            }
           : item,
       ),
     );
@@ -292,39 +606,93 @@ export default function App() {
         ? {
             ...current,
             totalGuesses: current.totalGuesses + 1,
-            correctGuesses: current.correctGuesses + (isCorrect ? 1 : 0),
+            correctGuesses: current.correctGuesses + (result.correct ? 1 : 0),
             currentNoteIndex: current.currentNoteIndex + 1,
           }
         : current,
     );
-    return isCorrect;
+    return result.correct;
+  };
+
+  const finishCeremony = async () => {
+    if (!jar || !authUser) return;
+    setBusy(true);
+    setAppError(null);
+    try {
+      await showResults(jar.id, members, authUser);
+    } catch (reason) {
+      setAppError(reason instanceof Error ? reason.message : 'Could not load the results.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleNextCeremonyNote = () => {
-    const nextNote = notes.find((note) => !note.revealed);
+    const nextNote = guessableNotes.find((note) => !note.revealed);
     if (nextNote) {
       setCeremonyNoteId(nextNote.id);
     } else {
-      setScreen('end');
-      setJar((current) => (current ? { ...current, phase: 'ended' } : current));
+      void finishCeremony();
     }
+  };
+
+  const handleOpenJar = () => {
+    if (!jar || !authUser) return;
+    setBusy(true);
+    setAppError(null);
+    void (async () => {
+      try {
+        await apiRequest(`/jars/${apiPath(jar.id)}/open`, {
+          method: 'POST',
+          body: JSON.stringify({}),
+        });
+        const result = await apiRequest<{ notes: ApiNote[] }>(
+          `/jars/${apiPath(jar.id)}/notes`,
+        );
+        const openedNotes = mapNotes(result.notes, members, authUser).map((note) => ({
+          ...note,
+          jarId: jar.id,
+        }));
+        setNotes(openedNotes);
+        setJar((current) => (current ? { ...current, phase: 'ended' } : current));
+        const next = openedNotes.find(
+          (note) => note.authorUid !== authUser.id && !note.revealed,
+        );
+        if (next) {
+          setCeremonyNoteId(next.id);
+          setScreen('ceremony');
+        } else {
+          await showResults(jar.id, members, authUser);
+        }
+      } catch (reason) {
+        setAppError(reason instanceof Error ? reason.message : 'Could not open this jar.');
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
 
   const handleStartFresh = () => {
     setJar(null);
+    setJarIsOwner(false);
     setMembers([]);
     setNotes([]);
     setWaitingMember(null);
     setWaitingCode('');
+    setWaitingJarId('');
     setCeremonyNoteId(null);
+    setMyScore(0);
     setScreen('welcome');
   };
 
   const handleLoadPhotoClip = useCallback(
-    async (note: MemoryNote) =>
-      note.photoDataUrl
-        ? { dataUrl: note.photoDataUrl, caption: note.photoCaption || '' }
-        : null,
+    async (note: MemoryNote) => {
+      if (!note.hasPhoto) return null;
+      return {
+        dataUrl: note.photoDataUrl || (await loadNotePhoto(note.id)),
+        caption: note.photoCaption || '',
+      };
+    },
     [],
   );
 
@@ -383,19 +751,40 @@ export default function App() {
         </div>
       )}
 
+      {appError && (
+        <div
+          role="alert"
+          className="relative z-20 mx-auto mt-3 flex max-w-xl items-center gap-3 rounded-xl border border-red-300/30 bg-red-950/70 px-4 py-3 text-sm text-red-100"
+        >
+          <span className="flex-1">{appError}</span>
+          <button
+            type="button"
+            onClick={() => setAppError(null)}
+            className="min-h-[32px] px-2 underline underline-offset-2 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <main className="relative z-10 flex-1 flex items-center justify-center w-full">
         <AnimatePresence mode="wait">
           {screen === 'welcome' && (
             <WelcomeView
               key="welcome"
-              isOwner
-              userName="Friend"
+              isOwner={Boolean(authUser)}
+              userName={authUser?.name || 'Friend'}
               myJars={myJars}
-              busy={false}
-              authError={null}
+              initialJoinCode={initialJoinCode}
+              busy={busy}
+              authBusy={authBusy}
+              authError={authError}
+              onSignIn={handleSignIn}
+              onSignUp={handleSignUp}
+              onConfirmSignUp={handleConfirmSignUp}
+              onSignOut={handleSignOut}
               onStartCloudJar={startJar}
-              onStartLocalJar={startJar}
-              onOpenExistingJar={handleOpenExistingJar}
+              onOpenExistingJar={openExistingJar}
               onKnockWithCode={handleKnockWithCode}
             />
           )}
@@ -405,7 +794,12 @@ export default function App() {
               key="waiting"
               member={waitingMember}
               joinCode={waitingCode}
-              onBack={() => setScreen(jar ? 'door' : 'welcome')}
+              onRefresh={refreshWaitingRequest}
+              onBack={() => {
+                setWaitingMember(null);
+                setWaitingJarId('');
+                setScreen('welcome');
+              }}
             />
           )}
 
@@ -415,10 +809,9 @@ export default function App() {
               jar={jar}
               members={members}
               isHost={isHost}
-              isLocalMode
               onAllow={handleAllowMember}
               onReject={handleRejectMember}
-              onAddKnocker={handleAddKnocker}
+              onRefresh={refreshDoorList}
               onProceedToJar={() => {
                 handleSetJarPhase('collecting');
                 setScreen('jar');
@@ -445,14 +838,8 @@ export default function App() {
                 handleSetJarPhase('collecting');
                 setScreen('jar');
               }}
-              onStartNewYearsEve={() => {
-                const firstNote = notes.find((note) => !note.revealed) || notes[0];
-                if (!firstNote) return;
-                handleSetJarPhase('opening');
-                setCeremonyNoteId(firstNote.id);
-                setScreen('ceremony');
-              }}
-              onViewFinale={() => setScreen('end')}
+              onStartNewYearsEve={handleOpenJar}
+              onViewFinale={() => void finishCeremony()}
             />
           )}
 
@@ -460,10 +847,8 @@ export default function App() {
             <WriteNoteView
               key="write"
               members={members}
-              isHost={isHost}
               defaultAuthorName={defaultAuthorName}
               defaultTint={PAPER_TINTS[notes.length % PAPER_TINTS.length]}
-              onAddQuickFriend={handleAddQuickFriend}
               onSealNote={handleSealNote}
               onCancel={() => setScreen('jar')}
             />
@@ -486,22 +871,20 @@ export default function App() {
             </motion.div>
           )}
 
-          {screen === 'ceremony' && jar && activeCeremonyNote && (
+          {screen === 'ceremony' && jar && activeCeremonyNote && authUser && (
             <RevealCeremonyView
               key="ceremony"
               notes={notes}
               members={members}
               currentNote={activeCeremonyNote}
+              currentUserId={authUser.id}
               noteNumber={activeCeremonyIndex}
-              totalNotes={notes.length}
+              totalNotes={guessableNotes.length}
               correctCount={correctTotal}
               onLoadPhotoClip={handleLoadPhotoClip}
               onSubmitGuess={handleSubmitGuess}
               onNextNote={handleNextCeremonyNote}
-              onFinishCeremony={() => {
-                handleSetJarPhase('ended');
-                setScreen('end');
-              }}
+              onFinishCeremony={() => void finishCeremony()}
             />
           )}
 
@@ -510,8 +893,8 @@ export default function App() {
               key="end"
               notes={notes}
               members={members}
-              correctGuesses={correctTotal}
-              isOwner
+              correctGuesses={myScore || correctTotal}
+              isOwner={isHost}
               onLoadPhotoClip={handleLoadPhotoClip}
               onStartNewJar={handleStartFresh}
               onBackHome={() => setScreen('welcome')}
@@ -520,13 +903,16 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      <footer className="relative z-10 py-4 text-center text-xs text-[#fdf6e3]/35 flex items-center justify-center gap-3">
-        <span>
-          {screen === 'ceremony' && revealedSoFar > 0
-            ? 'One note at a time'
-            : 'Paper & glass · December to New Year’s Eve'}
-        </span>
-      </footer>
+      {busy && (
+        <p className="relative z-10 pb-3 text-center text-xs text-[#fdf6e3]/60">
+          Saving your jar…
+        </p>
+      )}
+      {screen !== 'welcome' && (
+        <footer className="relative z-10 py-3 text-center text-[10px] tracking-wide text-[#fdf6e3]/20">
+          A little jar for the moments that stay.
+        </footer>
+      )}
     </div>
   );
 }

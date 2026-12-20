@@ -191,7 +191,7 @@ def tables(monkeypatch):
                             },
                             "TransactWriteItems",
                         )
-                    names = update["ExpressionAttributeNames"]
+                    names = update.get("ExpressionAttributeNames", {})
                     expression = update["UpdateExpression"]
                     set_expression, _, remove_expression = expression.partition(" REMOVE ")
                     for assignment in set_expression.removeprefix("SET ").split(", "):

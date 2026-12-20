@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Check, DoorClosed, KeyRound, Link2 } from 'lucide-react';
 import { TitleHeader } from './TitleHeader';
+import { AuthPanel } from './AuthPanel';
 import { JarDoc } from '../types/jar';
 import { soundEngine } from '../lib/sound';
 
@@ -20,11 +21,15 @@ interface WelcomeViewProps {
   myJars: JarDoc[];
   initialJoinCode?: string;
   busy: boolean;
+  authBusy: boolean;
   authError: string | null;
+  onSignIn: (email: string, password: string) => Promise<void>;
+  onSignUp: (email: string, password: string, name: string) => Promise<boolean>;
+  onConfirmSignUp: (email: string, password: string, code: string) => Promise<void>;
+  onSignOut: () => void;
   onStartCloudJar: (hostName: string) => void;
-  onStartLocalJar: (hostName: string) => void;
   onOpenExistingJar: (jar: JarDoc) => void;
-  onKnockWithCode: (code: string, name: string, greeting: string) => Promise<void>;
+  onKnockWithCode: (code: string, greeting: string) => Promise<void>;
 }
 
 export const WelcomeView: React.FC<WelcomeViewProps> = ({
@@ -33,20 +38,22 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
   myJars,
   initialJoinCode = '',
   busy,
+  authBusy,
   authError,
+  onSignIn,
+  onSignUp,
+  onConfirmSignUp,
+  onSignOut,
   onStartCloudJar,
-  onStartLocalJar,
   onOpenExistingJar,
   onKnockWithCode,
 }) => {
   const [showStartSlip, setShowStartSlip] = useState(false);
-  const [startMode, setStartMode] = useState<'cloud' | 'local'>('cloud');
   const [hostNameInput, setHostNameInput] = useState(userName || '');
   const [showHostJoinBox, setShowHostJoinBox] = useState(false);
 
   // Join-by-code or invite-link door knock state
   const [joinCode, setJoinCode] = useState(initialJoinCode);
-  const [friendName, setFriendName] = useState(userName || '');
   const [knockGreeting, setKnockGreeting] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [closingSlip, setClosingSlip] = useState(false);
@@ -75,22 +82,17 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
     e.preventDefault();
     soundEngine.playTap();
     const chosenName = hostNameInput.trim() || userName || 'Host';
-    if (startMode === 'cloud') {
-      onStartCloudJar(chosenName);
-    } else {
-      onStartLocalJar(chosenName);
-    }
+    onStartCloudJar(chosenName);
   };
 
   const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setJoinError(null);
     const cleaned = (arrivedViaInviteLink ? initialJoinCode : joinCode).trim().toUpperCase();
-    if (cleaned.length !== 6) {
-      setJoinError('Enter the 6-letter jar code shared by your host.');
+    if (cleaned.length !== 8) {
+      setJoinError('Enter the 8-character jar code shared by your host.');
       return;
     }
-    const chosenName = friendName.trim() || userName || 'Friend';
     soundEngine.playPaperFold();
     setClosingSlip(true);
 
@@ -99,7 +101,6 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
       try {
         await onKnockWithCode(
           cleaned,
-          chosenName,
           knockGreeting.trim() || 'Knock knock, let me in!',
         );
       } catch (err) {
@@ -110,6 +111,31 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
       }
     }, 520);
   };
+
+  if (!isOwner) {
+    return (
+      <motion.section
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -12 }}
+        className="w-full max-w-xl mx-auto flex flex-col items-center text-center px-5 pt-10 pb-14 sm:pt-14"
+      >
+        <TitleHeader variant="hero" companionSeed={2} />
+        <p className="mt-6 max-w-md text-base sm:text-lg text-[#fdf6e3]/85 leading-relaxed">
+          {arrivedViaInviteLink
+            ? 'Sign in or create an account to leave your card at the jar’s door.'
+            : 'Sign in or create an account to keep your memory jars private.'}
+        </p>
+        {authError && <p className="mt-3 text-sm text-red-300">{authError}</p>}
+        <AuthPanel
+          busy={authBusy}
+          onSignIn={onSignIn}
+          onSignUp={onSignUp}
+          onConfirm={onConfirmSignUp}
+        />
+      </motion.section>
+    );
+  }
 
   // INVITE LINK LANDING: New user clicked a copied share link -> show the Jar Door Entrance directly!
   if (arrivedViaInviteLink) {
@@ -169,22 +195,9 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
             </p>
 
             <div className="space-y-3">
-              <div>
-                <label htmlFor="invite-name-input" className="block text-xs font-medium text-[#4c5372] mb-1">
-                  Your name
-                </label>
-                <input
-                  id="invite-name-input"
-                  type="text"
-                  maxLength={40}
-                  value={friendName}
-                  onChange={(e) => setFriendName(e.target.value)}
-                  placeholder="Your first name"
-                  autoFocus
-                  className="w-full rounded-xl bg-white/85 border-2 border-[#1e2442]/18 px-3.5 py-2.5 text-sm text-[#1e2442] placeholder:text-[#4c5372]/55 focus:outline-none focus:border-[#d69824]"
-                />
-              </div>
-
+              <p className="text-xs text-[#4c5372]">
+                Your card will use the verified account name: <strong>{userName}</strong>
+              </p>
               <div>
                 <label htmlFor="invite-note-input" className="block text-xs font-medium text-[#4c5372] mb-1">
                   Little note at the door (optional)
@@ -231,6 +244,16 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
       <p className="mt-6 max-w-md text-base sm:text-lg text-[#fdf6e3]/85 leading-relaxed font-normal">
         Seal secret notes in December and open them together on New Year’s Eve.
       </p>
+      <div className="mt-4 flex items-center gap-3 text-xs text-[#fdf6e3]/65">
+        <span>Signed in as {userName}</span>
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="min-h-[36px] underline underline-offset-4 hover:text-[#ffc857] cursor-pointer"
+        >
+          Sign out
+        </button>
+      </div>
 
       {/* OWNER-ONLY SECTION: Host starts jars; no raw codes displayed on the host page */}
       {isOwner && (
@@ -243,7 +266,6 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
                 disabled={busy}
                 onClick={() => {
                   soundEngine.playTap();
-                  setStartMode('cloud');
                   setHostNameInput(userName || '');
                   setShowStartSlip(true);
                 }}
@@ -253,21 +275,6 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
               </motion.button>
 
               <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-[#fdf6e3]/70">
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playTap();
-                    setStartMode('local');
-                    setHostNameInput(userName || '');
-                    setShowStartSlip(true);
-                  }}
-                  className="min-h-[38px] hover:text-[#ffc857] underline decoration-[#fdf6e3]/25 underline-offset-4 cursor-pointer whitespace-nowrap"
-                >
-                  Pass-the-phone jar
-                </button>
-                <span aria-hidden="true" className="text-[#fdf6e3]/25">
-                  ·
-                </span>
                 <button
                   type="button"
                   onClick={() => {
@@ -294,9 +301,7 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
                 Name your jar as host
               </label>
               <p className="text-xs text-[#4c5372] mb-3.5">
-                {startMode === 'cloud'
-                  ? 'Creates a private memory jar with a shareable invite link only you control at the door.'
-                  : 'Starts a local pass-the-phone jar saved on this device.'}
+                Creates a private memory jar with an invite code only you control at the door.
               </p>
               <input
                 id="host-name-input"
@@ -356,12 +361,12 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
               <div className="space-y-3">
                 <div>
                   <label htmlFor="join-code-input" className="block text-xs font-medium text-[#4c5372] mb-1">
-                    6-letter jar code
+                    8-character jar code
                   </label>
                   <input
                     id="join-code-input"
                     type="text"
-                    maxLength={6}
+                    maxLength={8}
                     value={joinCode}
                     onChange={(e) =>
                       setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
@@ -371,20 +376,9 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
                   />
                 </div>
 
-                <div>
-                  <label htmlFor="knock-name-input" className="block text-xs font-medium text-[#4c5372] mb-1">
-                    Your name
-                  </label>
-                  <input
-                    id="knock-name-input"
-                    type="text"
-                    maxLength={40}
-                    value={friendName}
-                    onChange={(e) => setFriendName(e.target.value)}
-                    placeholder="Your first name"
-                    className="w-full rounded-xl bg-white/85 border-2 border-[#1e2442]/18 px-3.5 py-2 text-sm text-[#1e2442] placeholder:text-[#4c5372]/55 focus:outline-none focus:border-[#d69824]"
-                  />
-                </div>
+                <p className="text-xs text-[#4c5372]">
+                  Your card will use the verified account name: <strong>{userName}</strong>
+                </p>
 
                 <div>
                   <label htmlFor="knock-note-input" className="block text-xs font-medium text-[#4c5372] mb-1">

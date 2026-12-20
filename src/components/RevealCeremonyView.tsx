@@ -18,11 +18,12 @@ interface RevealCeremonyViewProps {
   notes: MemoryNote[];
   members: JarMember[];
   currentNote: MemoryNote;
+  currentUserId: string;
   noteNumber: number;
   totalNotes: number;
   correctCount: number;
   onLoadPhotoClip: (note: MemoryNote) => Promise<{ dataUrl: string; caption: string } | null>;
-  onSubmitGuess: (note: MemoryNote, guessedName: string) => Promise<boolean>;
+  onSubmitGuess: (note: MemoryNote, guessedAuthorId: string) => Promise<boolean>;
   onNextNote: () => void;
   onFinishCeremony: () => void;
 }
@@ -31,6 +32,7 @@ export const RevealCeremonyView: React.FC<RevealCeremonyViewProps> = ({
   notes,
   members,
   currentNote,
+  currentUserId,
   noteNumber,
   totalNotes,
   correctCount,
@@ -43,14 +45,16 @@ export const RevealCeremonyView: React.FC<RevealCeremonyViewProps> = ({
   const [selectedGuess, setSelectedGuess] = useState<string | null>(null);
   const [wasCorrect, setWasCorrect] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState(false);
+  const [guessError, setGuessError] = useState<string | null>(null);
   const [clipPhoto, setClipPhoto] = useState<{ dataUrl: string; caption: string } | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
   // Build deduplicated list of possible writers (all allowed members + note authors)
-  const candidateNames = Array.from(
-    new Set([
-      ...members.filter((m) => m.status === 'allowed').map((m) => m.displayName),
-      ...notes.map((n) => n.authorName),
-    ].filter(Boolean)),
+  const candidates = members.filter(
+    (member, index) =>
+      member.status === 'allowed' &&
+      member.userUid !== currentUserId &&
+      members.findIndex((other) => other.userUid === member.userUid) === index,
   );
 
   const findSeed = (name: string): number => {
@@ -67,6 +71,7 @@ export const RevealCeremonyView: React.FC<RevealCeremonyViewProps> = ({
   useEffect(() => {
     let active = true;
     setClipPhoto(null);
+    setPhotoError(null);
     if (currentNote.photoDataUrl) {
       setClipPhoto({
         dataUrl: currentNote.photoDataUrl,
@@ -77,7 +82,13 @@ export const RevealCeremonyView: React.FC<RevealCeremonyViewProps> = ({
         .then((res) => {
           if (active && res) setClipPhoto(res);
         })
-        .catch(() => {});
+        .catch((reason: unknown) => {
+          if (active) {
+            setPhotoError(
+              reason instanceof Error ? reason.message : 'Could not load this photo.',
+            );
+          }
+        });
     }
     return () => {
       active = false;
@@ -120,15 +131,23 @@ export const RevealCeremonyView: React.FC<RevealCeremonyViewProps> = ({
     };
   }, [currentNote.id]);
 
-  const handleGuessTap = async (name: string) => {
+  const handleGuessTap = async (candidate: JarMember) => {
     if (submitting || step !== 'guess') return;
     setSubmitting(true);
-    setSelectedGuess(name);
-    const correct = await onSubmitGuess(currentNote, name);
-    setWasCorrect(correct);
-    setStep('reveal');
-    soundEngine.playReveal(correct);
-    setSubmitting(false);
+    setGuessError(null);
+    setSelectedGuess(candidate.displayName);
+    try {
+      const correct = await onSubmitGuess(currentNote, candidate.userUid);
+      setWasCorrect(correct);
+      setStep('reveal');
+      soundEngine.playReveal(correct);
+    } catch (reason) {
+      setGuessError(
+        reason instanceof Error ? reason.message : 'Could not save your guess.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const remainingNotesInJar = notes.filter(
@@ -282,6 +301,11 @@ export const RevealCeremonyView: React.FC<RevealCeremonyViewProps> = ({
                         )}
                       </div>
                     )}
+                    {photoError && (
+                      <p className="mt-3 text-xs text-red-700" role="alert">
+                        {photoError}
+                      </p>
+                    )}
                   </div>
 
                   <div className="pl-6 pt-5 flex items-center justify-between text-xs text-[#4c5372]/75">
@@ -346,20 +370,29 @@ export const RevealCeremonyView: React.FC<RevealCeremonyViewProps> = ({
                 </h3>
 
                 <div className="flex flex-wrap items-center justify-center gap-3">
-                  {candidateNames.map((name) => (
+                  {candidates.map((candidate) => (
                     <motion.button
-                      key={name}
+                      key={candidate.userUid}
                       type="button"
                       whileTap={{ scale: 0.96 }}
                       disabled={submitting}
-                      onClick={() => handleGuessTap(name)}
+                      onClick={() => void handleGuessTap(candidate)}
                       className="btn-paper min-h-[50px] pl-2.5 pr-5 py-2 rounded-2xl inline-flex items-center gap-2.5 text-sm sm:text-base font-semibold cursor-pointer whitespace-nowrap"
                     >
-                      <FriendAvatar seed={findSeed(name)} name={name} size={34} />
-                      <span>{name}</span>
+                      <FriendAvatar
+                        seed={candidate.avatarSeed}
+                        name={candidate.displayName}
+                        size={34}
+                      />
+                      <span>{candidate.displayName}</span>
                     </motion.button>
                   ))}
                 </div>
+                {guessError && (
+                  <p className="mt-3 text-sm text-red-300" role="alert">
+                    {guessError}
+                  </p>
+                )}
               </motion.div>
             )}
 

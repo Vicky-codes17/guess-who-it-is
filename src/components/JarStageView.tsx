@@ -20,7 +20,10 @@ interface JarStageViewProps {
 }
 
 function getCountdownToNYE(unlockDateStr: string) {
-  const target = new Date(`${unlockDateStr}T23:59:59`);
+  if (!unlockDateStr) {
+    return { days: 0, hours: 0, minutes: 0, isReady: true };
+  }
+  const target = new Date(`${unlockDateStr}T00:00:00Z`);
   const diff = Math.max(0, target.getTime() - Date.now());
   const days = Math.floor(diff / (1000 * 60 * 60 * 24));
   const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);

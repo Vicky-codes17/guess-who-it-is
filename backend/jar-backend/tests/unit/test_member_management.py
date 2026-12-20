@@ -64,6 +64,27 @@ def test_join_request_requires_a_matching_join_code(app, tables, auth_event):
     assert not tables["members"].items
 
 
+def test_join_request_can_resolve_a_join_code_without_a_jar_id(
+    app, tables, auth_event
+):
+    seed_jar(tables)
+    result = app.lambda_handler(
+        auth_event(
+            "friend",
+            "POST",
+            "/join",
+            json.dumps({"joinCode": "abc12345", "greeting": "Brought cocoa!"}),
+            name="Friendly Name",
+        ),
+        None,
+    )
+
+    assert result["statusCode"] == 201
+    member = json.loads(result["body"])
+    assert member["jarId"] == "jar-123"
+    assert member["greeting"] == "Brought cocoa!"
+
+
 def test_owner_can_review_request_and_member_can_list_after_approval(
     app, tables, auth_event
 ):
