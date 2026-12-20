@@ -68,6 +68,40 @@ TABLES = (
             }
         ],
     },
+    {
+        "name": "Notes",
+        "attributes": [
+            {"AttributeName": "noteId", "AttributeType": "S"},
+            {"AttributeName": "jarId", "AttributeType": "S"},
+            {"AttributeName": "createdAt", "AttributeType": "S"},
+        ],
+        "keys": [{"AttributeName": "noteId", "KeyType": "HASH"}],
+        "indexes": [
+            {
+                "name": "ByJarIdIndex",
+                "attributes": [
+                    {"AttributeName": "jarId", "AttributeType": "S"},
+                    {"AttributeName": "createdAt", "AttributeType": "S"},
+                ],
+                "keys": [
+                    {"AttributeName": "jarId", "KeyType": "HASH"},
+                    {"AttributeName": "createdAt", "KeyType": "RANGE"},
+                ],
+            }
+        ],
+    },
+    {
+        "name": "Guesses",
+        "attributes": [
+            {"AttributeName": "jarId", "AttributeType": "S"},
+            {"AttributeName": "guessKey", "AttributeType": "S"},
+        ],
+        "keys": [
+            {"AttributeName": "jarId", "KeyType": "HASH"},
+            {"AttributeName": "guessKey", "KeyType": "RANGE"},
+        ],
+        "indexes": [],
+    },
 )
 
 

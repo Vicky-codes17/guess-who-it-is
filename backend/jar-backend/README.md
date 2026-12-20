@@ -1,7 +1,7 @@
 # Guess Who It Is API
 
-The AWS SAM backend provides authenticated memory-jar and membership APIs using
-Python Lambda, API Gateway, Cognito, and DynamoDB.
+The AWS SAM backend provides authenticated memory-jar, membership, note, and
+guessing APIs using Python Lambda, API Gateway, Cognito, and DynamoDB.
 
 ## Requirements
 
@@ -89,10 +89,45 @@ request body or URL.
 | `GET` | `/jars/{jarId}/members` | List approved members |
 | `GET` | `/jars/{jarId}/requests` | List pending requests (owner only) |
 | `PUT` | `/jars/{jarId}/members/{userId}` | Approve or reject a pending request (owner only) |
+| `POST` | `/jars/{jarId}/notes` | Create a note |
+| `GET` | `/jars/{jarId}/notes` | List notes visible to the caller |
+| `PUT` | `/notes/{noteId}` | Update an authored note before opening |
+| `DELETE` | `/notes/{noteId}` | Delete an authored note before opening |
+| `POST` | `/jars/{jarId}/open` | Open the jar (owner only, after unlock date) |
+| `POST` | `/notes/{noteId}/guess` | Submit one guess for a visible note |
+| `GET` | `/jars/{jarId}/results` | Get current scores and caller-visible results |
 
 Join requests are unique per jar and user while pending or approved. A rejected
 user may submit a new request. Only approved members and the owner can view jar
 details or the approved member list.
+
+## Notes and guessing
+
+Create a note with `content` (1–2,000 characters), `visibility` (`everyone` or
+`recipients`), and `recipientIds` when using recipient visibility:
+
+```json
+{
+  "content": "The day we got caught in the rain...",
+  "visibility": "recipients",
+  "recipientIds": ["cognito-user-sub"]
+}
+```
+
+Only the jar owner and approved members can write notes. `recipientIds` must
+identify approved participants. Authors can read their own notes before the jar
+opens; other participants cannot retrieve notes until it opens. After opening,
+`everyone` notes are visible to all approved participants and recipient notes
+are visible only to the author and selected recipients. Note authorship is
+hidden in note listings until the caller has guessed that note. Authors may
+edit or delete their own notes only before opening.
+
+Only the owner can open the jar. Opening is blocked until `unlockDate` (UTC);
+an empty unlock date allows immediate opening. Each approved participant may
+guess once per visible note, but cannot guess their own note. A correct guess is
+worth one point. The guess response reveals the actual author to that guesser.
+The results endpoint is available after opening and returns the current
+scoreboard plus note details visible to the caller.
 
 ## Cognito and deployment
 

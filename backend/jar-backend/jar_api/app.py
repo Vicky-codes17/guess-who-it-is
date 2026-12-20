@@ -10,12 +10,16 @@ from decimal import Decimal
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import BotoCoreError, ClientError
 
 DYNAMODB_ENDPOINT = os.environ.get("DYNAMODB_ENDPOINT") or None
 JARS_TABLE = os.environ.get("JARS_TABLE", "Jars")
 JOIN_CODES_TABLE = os.environ.get("JOIN_CODES_TABLE", "JoinCodes")
 MEMBERS_TABLE = os.environ.get("MEMBERS_TABLE", "Members")
+NOTES_TABLE = os.environ.get("NOTES_TABLE", "Notes")
+GUESSES_TABLE = os.environ.get("GUESSES_TABLE", "Guesses")
+MAX_NOTE_LENGTH = 2000
 LOCAL_AUTH_BYPASS = (
     os.environ.get("LOCAL_AUTH_BYPASS", "false").lower() == "true"
     and DYNAMODB_ENDPOINT is not None
@@ -25,6 +29,7 @@ REGION = os.environ.get("AWS_REGION") or os.environ.get(
 )
 
 logger = logging.getLogger(__name__)
+type_serializer = TypeSerializer()
 
 resource_options = {
     "region_name": REGION,
@@ -38,9 +43,12 @@ if DYNAMODB_ENDPOINT:
 
 try:
     dynamodb = boto3.resource("dynamodb", **resource_options)
+    dynamodb_client = boto3.client("dynamodb", **resource_options)
     jars_table = dynamodb.Table(JARS_TABLE)
     join_codes_table = dynamodb.Table(JOIN_CODES_TABLE)
     members_table = dynamodb.Table(MEMBERS_TABLE)
+    notes_table = dynamodb.Table(NOTES_TABLE)
+    guesses_table = dynamodb.Table(GUESSES_TABLE)
 except (BotoCoreError, ClientError):
     logger.exception("Could not initialize DynamoDB tables")
     raise
@@ -146,6 +154,42 @@ def _can_view_jar(jar, user_id):
         return True
     member = _get_member(jar["jarId"], user_id)
     return bool(member and member.get("status") == "approved")
+
+
+def _is_approved_participant(jar, user_id):
+    return _can_view_jar(jar, user_id)
+
+
+def _approved_participants(jar):
+    participants = {
+        jar["hostUid"]: jar.get("hostName") or jar["hostUid"],
+    }
+    members = _query_all(
+        members_table,
+        KeyConditionExpression=Key("jarId").eq(jar["jarId"]),
+    )
+    for member in members:
+        if member.get("status") == "approved":
+            participants[member["userId"]] = member.get(
+                "displayName", member["userId"]
+            )
+    return participants
+
+
+def _serialize_item(item):
+    return {key: type_serializer.serialize(value) for key, value in item.items()}
+
+
+def _serialize_values(values):
+    return {key: type_serializer.serialize(value) for key, value in values.items()}
+
+
+def _transact_write(items):
+    dynamodb_client.transact_write_items(TransactItems=items)
+
+
+def _today_utc():
+    return datetime.now(timezone.utc).date()
 
 
 def _new_join_code():
@@ -357,6 +401,19 @@ def _delete_jar(jar_id, user_id):
             members_table.delete_item(
                 Key={"jarId": jar_id, "userId": member["userId"]}
             )
+        for guess in _query_all(
+            guesses_table,
+            KeyConditionExpression=Key("jarId").eq(jar_id),
+        ):
+            guesses_table.delete_item(
+                Key={"jarId": jar_id, "guessKey": guess["guessKey"]}
+            )
+        for note in _query_all(
+            notes_table,
+            IndexName="ByJarIdIndex",
+            KeyConditionExpression=Key("jarId").eq(jar_id),
+        ):
+            notes_table.delete_item(Key={"noteId": note["noteId"]})
         return response(200, {"message": "Jar deleted", "jarId": jar_id})
     except ClientError as error:
         if _client_error_code(error) == "ConditionalCheckFailedException":
@@ -496,6 +553,541 @@ def _review_member(jar_id, member_id, user_id, event):
         return response(500, {"message": "Could not review membership request"})
 
 
+def _validate_note_fields(body, jar, existing=None):
+    allowed_fields = {"content", "visibility", "recipientIds"}
+    if set(body) - allowed_fields:
+        return None, response(400, {"message": "Request contains unsupported fields"})
+
+    content = body.get("content", (existing or {}).get("content"))
+    if not isinstance(content, str) or not content.strip():
+        return None, response(400, {"message": "content is required"})
+    content = content.strip()
+    if len(content) > MAX_NOTE_LENGTH:
+        return None, response(
+            400,
+            {"message": f"content must be at most {MAX_NOTE_LENGTH} characters"},
+        )
+
+    visibility = body.get("visibility", (existing or {}).get("visibility", "everyone"))
+    if not isinstance(visibility, str) or visibility not in {
+        "everyone",
+        "recipients",
+    }:
+        return None, response(
+            400, {"message": "visibility must be everyone or recipients"}
+        )
+
+    recipient_ids = body.get(
+        "recipientIds", (existing or {}).get("recipientIds", [])
+    )
+    if visibility == "everyone":
+        if "recipientIds" in body and recipient_ids:
+            return None, response(
+                400, {"message": "recipientIds can only be used with recipient visibility"}
+            )
+        recipient_ids = []
+    else:
+        if (
+            not isinstance(recipient_ids, list)
+            or not recipient_ids
+            or len(recipient_ids) > 100
+            or any(not isinstance(member_id, str) or not member_id for member_id in recipient_ids)
+            or len(set(recipient_ids)) != len(recipient_ids)
+        ):
+            return None, response(
+                400,
+                {"message": "recipient visibility requires 1 to 100 unique recipientIds"},
+            )
+        try:
+            allowed_recipients = set(_approved_participants(jar))
+        except (BotoCoreError, ClientError):
+            logger.exception("Could not validate recipients for jar %s", jar["jarId"])
+            return None, response(500, {"message": "Could not validate recipients"})
+        if not set(recipient_ids).issubset(allowed_recipients):
+            return None, response(
+                400, {"message": "Every recipient must be an approved jar participant"}
+            )
+
+    return {
+        "content": content,
+        "visibility": visibility,
+        "recipientIds": recipient_ids,
+    }, None
+
+
+def _note_is_visible(note, user_id):
+    if note.get("authorId") == user_id:
+        return True
+    if note.get("visibility") == "everyone":
+        return True
+    return user_id in note.get("recipientIds", [])
+
+
+def _public_note(note, user_id, guess=None):
+    public = {
+        "noteId": note["noteId"],
+        "content": note["content"],
+        "visibility": note["visibility"],
+        "createdAt": note["createdAt"],
+    }
+    if note.get("updatedAt"):
+        public["updatedAt"] = note["updatedAt"]
+    is_author = note.get("authorId") == user_id
+    public["isOwnNote"] = is_author
+    if is_author:
+        public["authorId"] = user_id
+        if note.get("recipientIds"):
+            public["recipientIds"] = note["recipientIds"]
+    if guess:
+        public["authorId"] = note["authorId"]
+        public["guess"] = {
+            "guessedAuthorId": guess["guessedAuthorId"],
+            "correct": guess["correct"],
+            "points": guess["points"],
+        }
+    return public
+
+
+def _create_note(jar_id, user_id, event):
+    body, error = _request_body(event)
+    if error:
+        return error
+
+    try:
+        jar = _get_jar(jar_id)
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        if not _is_approved_participant(jar, user_id):
+            return response(403, {"message": "Only approved participants can write notes"})
+        if jar.get("phase") == "opened":
+            return response(409, {"message": "Notes cannot be added after the jar opens"})
+
+        fields, error = _validate_note_fields(body, jar)
+        if error:
+            return error
+        note = {
+            "noteId": str(uuid.uuid4()),
+            "jarId": jar_id,
+            "authorId": user_id,
+            **fields,
+            "createdAt": datetime.now(timezone.utc).isoformat(),
+        }
+        _transact_write(
+            [
+                {
+                    "Put": {
+                        "TableName": NOTES_TABLE,
+                        "Item": _serialize_item(note),
+                        "ConditionExpression": "attribute_not_exists(noteId)",
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": JARS_TABLE,
+                        "Key": {"jarId": {"S": jar_id}},
+                        "UpdateExpression": "ADD #noteCount :one",
+                        "ConditionExpression": "#phase = :door",
+                        "ExpressionAttributeNames": {
+                            "#noteCount": "noteCount",
+                            "#phase": "phase",
+                        },
+                        "ExpressionAttributeValues": {
+                            ":one": {"N": "1"},
+                            ":door": {"S": "door"},
+                        },
+                    }
+                },
+            ]
+        )
+        return response(201, _public_note(note, user_id))
+    except ClientError as error:
+        if _client_error_code(error) in {
+            "ConditionalCheckFailedException",
+            "TransactionCanceledException",
+        }:
+            return response(409, {"message": "Jar state changed; retry the request"})
+        logger.exception("Could not create note for jar %s", jar_id)
+        return response(500, {"message": "Could not create note"})
+    except BotoCoreError:
+        logger.exception("Could not create note for jar %s", jar_id)
+        return response(500, {"message": "Could not create note"})
+
+
+def _list_notes(jar_id, user_id):
+    try:
+        jar = _get_jar(jar_id)
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        if not _is_approved_participant(jar, user_id):
+            return response(403, {"message": "Only approved participants can read notes"})
+
+        notes = _query_all(
+            notes_table,
+            IndexName="ByJarIdIndex",
+            KeyConditionExpression=Key("jarId").eq(jar_id),
+        )
+        opened = jar.get("phase") == "opened"
+        visible_notes = [
+            note
+            for note in notes
+            if (
+                _note_is_visible(note, user_id)
+                if opened
+                else note.get("authorId") == user_id
+            )
+        ]
+        own_guesses = {}
+        if opened:
+            own_guesses = {
+                guess["noteId"]: guess
+                for guess in _query_all(
+                    guesses_table,
+                    KeyConditionExpression=Key("jarId").eq(jar_id),
+                )
+                if guess.get("userId") == user_id
+            }
+        return response(
+            200,
+            {
+                "notes": [
+                    _public_note(note, user_id, own_guesses.get(note["noteId"]))
+                    for note in visible_notes
+                ]
+            },
+        )
+    except (BotoCoreError, ClientError):
+        logger.exception("Could not list notes for jar %s", jar_id)
+        return response(500, {"message": "Could not list notes"})
+
+
+def _update_note(note_id, user_id, event):
+    body, error = _request_body(event)
+    if error:
+        return error
+    if not body:
+        return response(400, {"message": "At least one note field is required"})
+
+    try:
+        result = notes_table.get_item(Key={"noteId": note_id})
+        note = result.get("Item")
+        if not note:
+            return response(404, {"message": "Note not found"})
+        if note.get("authorId") != user_id:
+            return response(403, {"message": "Only the note author can update it"})
+        jar = _get_jar(note["jarId"])
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        if jar.get("phase") == "opened":
+            return response(409, {"message": "Notes cannot be changed after the jar opens"})
+        if not _is_approved_participant(jar, user_id):
+            return response(403, {"message": "Only approved participants can update notes"})
+
+        fields, error = _validate_note_fields(body, jar, note)
+        if error:
+            return error
+        fields["updatedAt"] = datetime.now(timezone.utc).isoformat()
+        names = {
+            "#content": "content",
+            "#visibility": "visibility",
+            "#recipientIds": "recipientIds",
+            "#updatedAt": "updatedAt",
+            "#phase": "phase",
+        }
+        values = {
+            ":content": fields["content"],
+            ":visibility": fields["visibility"],
+            ":updatedAt": fields["updatedAt"],
+            ":author": user_id,
+            ":door": "door",
+        }
+        if fields["visibility"] == "recipients":
+            values[":recipientIds"] = fields["recipientIds"]
+            update_expression = (
+                "SET #content = :content, #visibility = :visibility, "
+                "#recipientIds = :recipientIds, #updatedAt = :updatedAt"
+            )
+        else:
+            update_expression = (
+                "SET #content = :content, #visibility = :visibility, "
+                "#updatedAt = :updatedAt REMOVE #recipientIds"
+            )
+        _transact_write(
+            [
+                {
+                    "Update": {
+                        "TableName": NOTES_TABLE,
+                        "Key": {"noteId": {"S": note_id}},
+                        "UpdateExpression": update_expression,
+                        "ConditionExpression": "authorId = :author",
+                        "ExpressionAttributeNames": {
+                            key: value
+                            for key, value in names.items()
+                            if key != "#phase"
+                        },
+                        "ExpressionAttributeValues": _serialize_values(
+                            {
+                                key: value
+                                for key, value in values.items()
+                                if key not in {":door"}
+                            }
+                        ),
+                    }
+                },
+                {
+                    "ConditionCheck": {
+                        "TableName": JARS_TABLE,
+                        "Key": {"jarId": {"S": note["jarId"]}},
+                        "ConditionExpression": "#phase = :door",
+                        "ExpressionAttributeNames": {"#phase": "phase"},
+                        "ExpressionAttributeValues": {":door": {"S": "door"}},
+                    }
+                },
+            ]
+        )
+        note.update(fields)
+        return response(200, _public_note(note, user_id))
+    except ClientError as error:
+        if _client_error_code(error) in {
+            "ConditionalCheckFailedException",
+            "TransactionCanceledException",
+        }:
+            return response(409, {"message": "Jar state changed; retry the request"})
+        logger.exception("Could not update note %s", note_id)
+        return response(500, {"message": "Could not update note"})
+    except BotoCoreError:
+        logger.exception("Could not update note %s", note_id)
+        return response(500, {"message": "Could not update note"})
+
+
+def _delete_note(note_id, user_id):
+    try:
+        result = notes_table.get_item(Key={"noteId": note_id})
+        note = result.get("Item")
+        if not note:
+            return response(404, {"message": "Note not found"})
+        if note.get("authorId") != user_id:
+            return response(403, {"message": "Only the note author can delete it"})
+        jar = _get_jar(note["jarId"])
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        if jar.get("phase") == "opened":
+            return response(409, {"message": "Notes cannot be deleted after the jar opens"})
+        if not _is_approved_participant(jar, user_id):
+            return response(403, {"message": "Only approved participants can delete notes"})
+
+        _transact_write(
+            [
+                {
+                    "Delete": {
+                        "TableName": NOTES_TABLE,
+                        "Key": {"noteId": {"S": note_id}},
+                        "ConditionExpression": "authorId = :author",
+                        "ExpressionAttributeValues": {":author": {"S": user_id}},
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": JARS_TABLE,
+                        "Key": {"jarId": {"S": note["jarId"]}},
+                        "UpdateExpression": "ADD #noteCount :minusOne",
+                        "ConditionExpression": "#phase = :door AND #noteCount >= :one",
+                        "ExpressionAttributeNames": {
+                            "#noteCount": "noteCount",
+                            "#phase": "phase",
+                        },
+                        "ExpressionAttributeValues": {
+                            ":minusOne": {"N": "-1"},
+                            ":one": {"N": "1"},
+                            ":door": {"S": "door"},
+                        },
+                    }
+                },
+            ]
+        )
+        return response(200, {"message": "Note deleted", "noteId": note_id})
+    except ClientError as error:
+        if _client_error_code(error) in {
+            "ConditionalCheckFailedException",
+            "TransactionCanceledException",
+        }:
+            return response(409, {"message": "Jar state changed; retry the request"})
+        logger.exception("Could not delete note %s", note_id)
+        return response(500, {"message": "Could not delete note"})
+    except BotoCoreError:
+        logger.exception("Could not delete note %s", note_id)
+        return response(500, {"message": "Could not delete note"})
+
+
+def _open_jar(jar_id, user_id):
+    try:
+        jar = _get_jar(jar_id)
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        if jar.get("hostUid") != user_id:
+            return response(403, {"message": "Only the jar owner can open it"})
+        if jar.get("phase") == "opened":
+            return response(200, jar)
+
+        unlock_date = jar.get("unlockDate") or ""
+        if unlock_date and _today_utc() < date.fromisoformat(unlock_date):
+            return response(409, {"message": "The jar cannot be opened before its unlock date"})
+        opened_at = datetime.now(timezone.utc).isoformat()
+        result = jars_table.update_item(
+            Key={"jarId": jar_id},
+            UpdateExpression="SET #phase = :opened, openedAt = :openedAt",
+            ConditionExpression="hostUid = :owner",
+            ExpressionAttributeNames={"#phase": "phase"},
+            ExpressionAttributeValues={
+                ":opened": "opened",
+                ":openedAt": opened_at,
+                ":owner": user_id,
+            },
+            ReturnValues="ALL_NEW",
+        )
+        return response(200, result["Attributes"])
+    except ClientError as error:
+        if _client_error_code(error) == "ConditionalCheckFailedException":
+            return response(404, {"message": "Jar not found"})
+        logger.exception("Could not open jar %s", jar_id)
+        return response(500, {"message": "Could not open jar"})
+    except BotoCoreError:
+        logger.exception("Could not open jar %s", jar_id)
+        return response(500, {"message": "Could not open jar"})
+
+
+def _submit_guess(note_id, user_id, event):
+    body, error = _request_body(event)
+    if error:
+        return error
+    guessed_author_id = body.get("guessedAuthorId")
+    if not isinstance(guessed_author_id, str) or not guessed_author_id:
+        return response(400, {"message": "guessedAuthorId is required"})
+
+    try:
+        note_result = notes_table.get_item(Key={"noteId": note_id})
+        note = note_result.get("Item")
+        if not note:
+            return response(404, {"message": "Note not found"})
+        jar = _get_jar(note["jarId"])
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        if not _is_approved_participant(jar, user_id):
+            return response(403, {"message": "Only approved participants can guess"})
+        if jar.get("phase") != "opened":
+            return response(409, {"message": "The jar must be open before guessing"})
+        if not _note_is_visible(note, user_id):
+            return response(404, {"message": "Note not found"})
+        if note.get("authorId") == user_id:
+            return response(409, {"message": "You cannot guess your own note"})
+
+        participants = _approved_participants(jar)
+        if guessed_author_id not in participants:
+            return response(400, {"message": "guessedAuthorId must be a jar participant"})
+        correct = guessed_author_id == note["authorId"]
+        guess = {
+            "jarId": jar["jarId"],
+            "guessKey": f"{note_id}#{user_id}",
+            "noteId": note_id,
+            "userId": user_id,
+            "guessedAuthorId": guessed_author_id,
+            "authorId": note["authorId"],
+            "correct": correct,
+            "points": 1 if correct else 0,
+            "guessedAt": datetime.now(timezone.utc).isoformat(),
+        }
+        guesses_table.put_item(
+            Item=guess,
+            ConditionExpression="attribute_not_exists(guessKey)",
+        )
+        all_guesses = _query_all(
+            guesses_table,
+            KeyConditionExpression=Key("jarId").eq(jar["jarId"]),
+        )
+        score = sum(
+            item.get("points", 0)
+            for item in all_guesses
+            if item.get("userId") == user_id
+        )
+        return response(
+            201,
+            {
+                "noteId": note_id,
+                "guessedAuthorId": guessed_author_id,
+                "correct": correct,
+                "authorId": note["authorId"],
+                "points": guess["points"],
+                "score": score,
+            },
+        )
+    except ClientError as error:
+        if _client_error_code(error) == "ConditionalCheckFailedException":
+            return response(409, {"message": "You have already guessed this note"})
+        logger.exception("Could not save guess for note %s", note_id)
+        return response(500, {"message": "Could not save guess"})
+    except BotoCoreError:
+        logger.exception("Could not save guess for note %s", note_id)
+        return response(500, {"message": "Could not save guess"})
+
+
+def _get_results(jar_id, user_id):
+    try:
+        jar = _get_jar(jar_id)
+        if not jar:
+            return response(404, {"message": "Jar not found"})
+        if not _is_approved_participant(jar, user_id):
+            return response(403, {"message": "Only approved participants can view results"})
+        if jar.get("phase") != "opened":
+            return response(409, {"message": "The jar must be open before results are available"})
+
+        participants = _approved_participants(jar)
+        guesses = _query_all(
+            guesses_table,
+            KeyConditionExpression=Key("jarId").eq(jar_id),
+        )
+        scores = {participant_id: 0 for participant_id in participants}
+        for guess in guesses:
+            if guess.get("userId") in scores:
+                scores[guess["userId"]] += guess.get("points", 0)
+
+        notes = [
+            note
+            for note in _query_all(
+                notes_table,
+                IndexName="ByJarIdIndex",
+                KeyConditionExpression=Key("jarId").eq(jar_id),
+            )
+            if _note_is_visible(note, user_id)
+        ]
+        own_guesses = {
+            guess["noteId"]: guess
+            for guess in guesses
+            if guess.get("userId") == user_id
+        }
+        return response(
+            200,
+            {
+                "scores": sorted(
+                    [
+                        {
+                            "userId": participant_id,
+                            "displayName": display_name,
+                            "score": scores[participant_id],
+                        }
+                        for participant_id, display_name in participants.items()
+                    ],
+                    key=lambda item: (-item["score"], item["displayName"].casefold()),
+                ),
+                "notes": [
+                    _public_note(note, user_id, own_guesses.get(note["noteId"]))
+                    for note in notes
+                ],
+            },
+        )
+    except (BotoCoreError, ClientError):
+        logger.exception("Could not load results for jar %s", jar_id)
+        return response(500, {"message": "Could not load results"})
+
+
 def lambda_handler(event, context):
     method = event.get("httpMethod", "")
     path = event.get("path", "")
@@ -534,6 +1126,32 @@ def lambda_handler(event, context):
     join_route = re.fullmatch(r"/jars/([^/]+)/join", path)
     if method == "POST" and join_route:
         return _join_jar(join_route.group(1), user_id, event)
+
+    open_route = re.fullmatch(r"/jars/([^/]+)/open", path)
+    if method == "POST" and open_route:
+        return _open_jar(open_route.group(1), user_id)
+
+    jar_notes_route = re.fullmatch(r"/jars/([^/]+)/notes", path)
+    if jar_notes_route:
+        if method == "POST":
+            return _create_note(jar_notes_route.group(1), user_id, event)
+        if method == "GET":
+            return _list_notes(jar_notes_route.group(1), user_id)
+
+    guess_route = re.fullmatch(r"/notes/([^/]+)/guess", path)
+    if method == "POST" and guess_route:
+        return _submit_guess(guess_route.group(1), user_id, event)
+
+    note_route = re.fullmatch(r"/notes/([^/]+)", path)
+    if note_route:
+        if method == "PUT":
+            return _update_note(note_route.group(1), user_id, event)
+        if method == "DELETE":
+            return _delete_note(note_route.group(1), user_id)
+
+    results_route = re.fullmatch(r"/jars/([^/]+)/results", path)
+    if method == "GET" and results_route:
+        return _get_results(results_route.group(1), user_id)
 
     jar_route = re.fullmatch(r"/jars/([^/]+)", path)
     if jar_route:

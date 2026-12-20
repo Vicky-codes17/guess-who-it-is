@@ -35,6 +35,8 @@ Resources:
           JARS_TABLE: Jars
           JOIN_CODES_TABLE: JoinCodes
           MEMBERS_TABLE: Members
+          NOTES_TABLE: Notes
+          GUESSES_TABLE: Guesses
           DYNAMODB_ENDPOINT: ''
           LOCAL_AUTH_BYPASS: 'false'
 
@@ -45,6 +47,10 @@ Resources:
             TableName: !Ref JoinCodesTable
         - DynamoDBCrudPolicy:
             TableName: !Ref MembersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref NotesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref GuessesTable
 
       Events:
         Health:
@@ -119,6 +125,55 @@ Resources:
             Path: /jars/{jarId}/members/{userId}
             Method: put
 
+        CreateNote:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /jars/{jarId}/notes
+            Method: post
+
+        ListNotes:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /jars/{jarId}/notes
+            Method: get
+
+        UpdateNote:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /notes/{noteId}
+            Method: put
+
+        DeleteNote:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /notes/{noteId}
+            Method: delete
+
+        OpenJar:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /jars/{jarId}/open
+            Method: post
+
+        GuessNote:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /notes/{noteId}/guess
+            Method: post
+
+        GetResults:
+          Type: Api
+          Properties:
+            RestApiId: !Ref JarApi
+            Path: /jars/{jarId}/results
+            Method: get
+
   JarsTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -180,6 +235,47 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
+
+  NotesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Notes
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: noteId
+          AttributeType: S
+        - AttributeName: jarId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: noteId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: ByJarIdIndex
+          KeySchema:
+            - AttributeName: jarId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  GuessesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Guesses
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: jarId
+          AttributeType: S
+        - AttributeName: guessKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: jarId
+          KeyType: HASH
+        - AttributeName: guessKey
+          KeyType: RANGE
 
   GuessWhoItIsUserPool:
     Type: AWS::Cognito::UserPool
