@@ -20,7 +20,7 @@ resolve_s3 = true
 stack_name = "guess-who-it-is"
 s3_prefix = "guess-who-it-is"
 region = "ap-south-1"
-parameter_overrides = "WebOrigin=\"http://localhost:3000\" CognitoUserPoolArn=\"arn:aws:cognito-idp:ap-south-1:851725315960:userpool/ap-south-1_tMCUJv2gi\" CognitoUserPoolClientId=\"2jpgu7876ci6v3qmniv23e4ped\""
+parameter_overrides = "WebOrigin=\"https://guess-who-it-is.amplify.app\" CognitoUserPoolArn=\"arn:aws:cognito-idp:ap-south-1:851725315960:userpool/ap-south-1_tMCUJv2gi\" CognitoUserPoolClientId=\"2jpgu7876ci6v3qmniv23e4ped\""
 image_repositories = []
 
 [default.package.parameters]
