@@ -468,6 +468,10 @@ def _join_jar(jar_id, user_id, event):
         if jar.get("hostUid") == user_id:
             return response(409, {"message": "Jar owner cannot request membership"})
 
+        existing_member = _get_member(jar_id, user_id)
+        if existing_member and existing_member.get("status") in {"pending", "approved"}:
+            return response(200, existing_member)
+
         member = {
             "jarId": jar_id,
             "userId": user_id,
@@ -486,6 +490,12 @@ def _join_jar(jar_id, user_id, event):
         return response(201, member)
     except ClientError as error:
         if _client_error_code(error) == "ConditionalCheckFailedException":
+            existing_member = _get_member(jar_id, user_id)
+            if existing_member and existing_member.get("status") in {
+                "pending",
+                "approved",
+            }:
+                return response(200, existing_member)
             return response(409, {"message": "A membership request already exists"})
         logger.exception("Could not create membership request for jar %s", jar_id)
         return response(500, {"message": "Could not request membership"})

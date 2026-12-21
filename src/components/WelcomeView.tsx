@@ -231,6 +231,40 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
             </button>
           </motion.form>
         </div>
+
+        {myJars.length > 0 && (
+          <div className="mt-7 w-full max-w-sm">
+            <h2 className="text-sm font-semibold text-[#fdf6e3]/85 mb-3">
+              Already inside a jar?
+            </h2>
+            <div className="space-y-2">
+              {myJars.map((jar) => (
+                <button
+                  key={jar.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    soundEngine.playTap();
+                    onOpenExistingJar(jar);
+                  }}
+                  className="w-full paper-surface rounded-xl px-4 py-3 text-left text-[#1e2442] flex items-center justify-between gap-3 disabled:opacity-60 cursor-pointer"
+                >
+                  <span className="min-w-0">
+                    <span className="block font-serif font-semibold truncate">
+                      {jar.title}
+                    </span>
+                    <span className="block text-xs text-[#4c5372]">
+                      {jar.noteCount} {jar.noteCount === 1 ? 'memory' : 'memories'} sealed
+                    </span>
+                  </span>
+                  <span className="text-sm font-semibold text-[#b87b0f] shrink-0">
+                    Open jar
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </motion.section>
     );
   }

@@ -33,7 +33,7 @@ def request_join(app, auth_event, jar_id="jar-123", user_id="friend"):
     )
 
 
-def test_join_request_uses_verified_identity_and_prevents_duplicates(
+def test_join_request_uses_verified_identity_and_resumes_pending_request(
     app, tables, auth_event
 ):
     seed_jar(tables)
@@ -46,7 +46,26 @@ def test_join_request_uses_verified_identity_and_prevents_duplicates(
     assert member["userId"] == "friend"
     assert member["displayName"] == "Friendly Name"
     assert member["status"] == "pending"
-    assert duplicate["statusCode"] == 409
+    assert duplicate["statusCode"] == 200
+    assert json.loads(duplicate["body"]) == member
+
+
+def test_join_request_resumes_existing_approved_membership(
+    app, tables, auth_event
+):
+    seed_jar(tables)
+    request_join(app, auth_event)
+    tables["members"].update_item(
+        Key={"jarId": "jar-123", "userId": "friend"},
+        UpdateExpression="SET #status = :approved",
+        ExpressionAttributeNames={"#status": "status"},
+        ExpressionAttributeValues={":approved": "approved"},
+    )
+
+    resumed = request_join(app, auth_event)
+
+    assert resumed["statusCode"] == 200
+    assert json.loads(resumed["body"])["status"] == "approved"
 
 
 def test_join_request_requires_a_matching_join_code(app, tables, auth_event):

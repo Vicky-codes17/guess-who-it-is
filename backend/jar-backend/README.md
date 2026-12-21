@@ -87,7 +87,7 @@ request body or URL.
 | `PUT` | `/jars/{jarId}` | Update title and/or unlock date (owner only) |
 | `DELETE` | `/jars/{jarId}` | Delete jar, join code, and memberships (owner only) |
 | `POST` | `/jars/{jarId}/join` | Request membership with the jar's join code |
-| `POST` | `/join` | Find a jar by join code and request membership |
+| `POST` | `/join` | Find a jar by join code and request membership (repeats resume pending or approved membership) |
 | `GET` | `/jars/{jarId}/members` | List approved members |
 | `GET` | `/jars/{jarId}/membership` | Get the caller's own membership request |
 | `GET` | `/jars/{jarId}/requests` | List pending requests (owner only) |

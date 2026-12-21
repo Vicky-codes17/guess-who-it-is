@@ -406,6 +406,33 @@ export default function App() {
     })();
   };
 
+  const activateLoadedJar = async (
+    loaded: LoadedJar,
+    user: AuthUser,
+    memberLandingScreen: 'door' | 'jar',
+  ) => {
+    setJar(loaded.jar);
+    setJarIsOwner(loaded.isOwner);
+    setMembers(loaded.members);
+    setNotes(loaded.notes);
+    setWaitingMember(null);
+    setWaitingJarId('');
+
+    if (loaded.jar.phase === 'ended') {
+      const next = loaded.notes.find(
+        (note) => note.authorUid !== user.id && !note.revealed,
+      );
+      if (next) {
+        setCeremonyNoteId(next.id);
+        setScreen('ceremony');
+      } else {
+        await showResults(loaded.jar.id, loaded.members, user);
+      }
+    } else {
+      setScreen(loaded.isOwner ? 'door' : memberLandingScreen);
+    }
+  };
+
   const openExistingJar = (existingJar: JarDoc) => {
     if (!authUser) return;
     setBusy(true);
@@ -426,23 +453,7 @@ export default function App() {
           },
           authUser,
         );
-        setJar(loaded.jar);
-        setJarIsOwner(loaded.isOwner);
-        setMembers(loaded.members);
-        setNotes(loaded.notes);
-        if (loaded.jar.phase === 'ended') {
-          const next = loaded.notes.find(
-            (note) => note.authorUid !== authUser.id && !note.revealed,
-          );
-          if (next) {
-            setCeremonyNoteId(next.id);
-            setScreen('ceremony');
-          } else {
-            await showResults(loaded.jar.id, loaded.members, authUser);
-          }
-        } else {
-          setScreen('door');
-        }
+        await activateLoadedJar(loaded, authUser, 'jar');
       } catch (reason) {
         setAppError(reason instanceof Error ? reason.message : 'Could not open this jar.');
       } finally {
@@ -452,10 +463,29 @@ export default function App() {
   };
 
   const handleKnockWithCode = async (code: string, greeting: string) => {
+    if (!authUser) throw new Error('Sign in before joining a jar.');
     const member = await apiRequest<ApiMember>('/join', {
       method: 'POST',
       body: JSON.stringify({ joinCode: code, greeting }),
     });
+    if (member.status === 'approved') {
+      const loaded = await loadJarData(
+        {
+          jarId: member.jarId,
+          title: '',
+          hostName: '',
+          phase: 'door',
+          unlockDate: '',
+          noteCount: 0,
+          role: 'member',
+        },
+        authUser,
+      );
+      await activateLoadedJar(loaded, authUser, 'jar');
+      await refreshMyJars();
+      return;
+    }
+
     const waiting = mapMember(member, member.jarId, '');
     setWaitingCode(code);
     setWaitingJarId(member.jarId);
@@ -472,12 +502,7 @@ export default function App() {
     setWaitingMember(updatedMember);
     if (result.membership.status === 'approved') {
       const loaded = await loadJarData(result.jar, authUser);
-      setJar(loaded.jar);
-      setJarIsOwner(false);
-      setMembers(loaded.members);
-      setNotes(loaded.notes);
-      setWaitingMember(null);
-      setScreen('door');
+      await activateLoadedJar(loaded, authUser, 'jar');
       await refreshMyJars();
     }
   };
